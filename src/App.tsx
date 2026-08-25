@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Analytics } from "@vercel/analytics/react";
 import {
   ELITE_COUNT,
   LIVE_BATCH_SIZE,
@@ -6266,6 +6267,7 @@ export default function App() {
         />
       )}
     </div>
+    <Analytics />
     </HoverHelpProvider>
   );
 }
