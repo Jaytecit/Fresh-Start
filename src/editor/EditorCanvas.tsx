@@ -9,7 +9,13 @@ import {
   type BodyPartHandle,
 } from '../appearance/bodyPartOps';
 import type { CreatureDesign } from '../creature/types';
-import { nextId } from '../creature/types';
+import {
+  isFixedGuideHalfBone,
+  muscleAnchorOnBone,
+  normalizeMuscleAnchor,
+  nextId,
+  snapPointToMuscleAnchor,
+} from '../creature/types';
 import { isFeatureEnabled } from '../port/featureFlags';
 import {
   WHEEL_RADIUS_DEFAULT,
@@ -23,7 +29,14 @@ import {
   type Camera,
 } from '../sim/Camera';
 import { clearCanvas, drawDesign, drawGrid, drawGround } from '../sim/render';
-import { deleteBone, deleteJoint, deleteMuscle, moveJoint } from './editOps';
+import {
+  addGuideBone,
+  deleteBone,
+  deleteJoint,
+  deleteMuscle,
+  findGuideRingsForBoneSegment,
+  moveJoint,
+} from './editOps';
 import { snapToGrid } from './grid';
 import {
   jointsSelection,
@@ -62,6 +75,10 @@ interface Props {
   cameraRef?: MutableRefObject<Camera>;
   /** G8 — bone tool draws solid struts when true. */
   boneRigid?: boolean;
+  /** Guide-ring bone tool: insert midpoint ring + two hinge halves. */
+  boneGuide?: boolean;
+  /** When drawing a guide, create a fixed (non-folding) ring. */
+  boneGuideFixed?: boolean;
   /** H9 — joints already picked while material-drawing cloth. */
   clothDraftJointIds?: number[];
   /** H9 — click a joint in cloth tool to toggle it as a pin. */
@@ -83,11 +100,13 @@ type DragLink =
   | {
       kind: 'muscle';
       fromId: number;
+      fromAnchor: number;
       fromX: number;
       fromY: number;
       toX: number;
       toY: number;
       hoverId: number | null;
+      hoverAnchor: number | null;
     };
 
 interface JointDrag {
@@ -158,6 +177,8 @@ export function EditorCanvas({
   onSelect,
   cameraRef,
   boneRigid = false,
+  boneGuide = false,
+  boneGuideFixed = false,
   clothDraftJointIds = [],
   onClothPinJoint,
   viewportInsetBottom = 0,
@@ -175,6 +196,8 @@ export function EditorCanvas({
   const toolRef = useRef(tool);
   const snapRef = useRef(snapEnabled);
   const boneRigidRef = useRef(boneRigid);
+  const boneGuideRef = useRef(boneGuide);
+  const boneGuideFixedRef = useRef(boneGuideFixed);
   const onChangeRef = useRef(onChange);
   const selectionRef = useRef(selection);
   const onSelectRef = useRef(onSelect);
@@ -192,6 +215,8 @@ export function EditorCanvas({
   toolRef.current = tool;
   snapRef.current = snapEnabled;
   boneRigidRef.current = boneRigid;
+  boneGuideRef.current = boneGuide;
+  boneGuideFixedRef.current = boneGuideFixed;
   onChangeRef.current = onChange;
   selectionRef.current = selection;
   onSelectRef.current = onSelect;
@@ -263,6 +288,7 @@ export function EditorCanvas({
         clothDraftJointIds: clothDraftRef.current,
         hoverJointId: drag?.kind === 'bone' ? drag.hoverId : null,
         hoverBoneId: drag?.kind === 'muscle' ? drag.hoverId : null,
+        showMuscleAnchors: toolRef.current === 'muscle',
         dragPreview: drag
           ? {
               kind: drag.kind,
@@ -368,6 +394,7 @@ export function EditorCanvas({
     let bestDist = 0.35;
     for (const b of d.bones) {
       if (opts?.hingeOnly && b.rigid === true) continue;
+      if (opts?.hingeOnly && isFixedGuideHalfBone(d, b)) continue;
       const a = jointPos.get(b.startJointId);
       const c = jointPos.get(b.endJointId);
       if (!a || !c) continue;
@@ -384,8 +411,12 @@ export function EditorCanvas({
     let best: number | null = null;
     let bestDist = 0.3;
     for (const m of d.muscles) {
-      const a = boneCenter(d, m.startBoneId);
-      const b = boneCenter(d, m.endBoneId);
+      const a =
+        muscleAnchorOnBone(d, m.startBoneId, normalizeMuscleAnchor(m.startAnchor)) ??
+        boneCenter(d, m.startBoneId);
+      const b =
+        muscleAnchorOnBone(d, m.endBoneId, normalizeMuscleAnchor(m.endAnchor)) ??
+        boneCenter(d, m.endBoneId);
       if (!a || !b) continue;
       const dist = distToSegment(wx, wy, a.x, a.y, b.x, b.y);
       if (dist < bestDist) {
@@ -668,19 +699,21 @@ export function EditorCanvas({
     }
 
     if (currentTool === 'muscle') {
-      // Muscles attach to hinge bones only (not rigid struts).
+      // Muscles attach to hinge bones only (not rigid / fixed-guide halves).
       const boneHit = hitBone(world.x, world.y, d, { hingeOnly: true });
       if (boneHit == null) return;
-      const center = boneCenter(d, boneHit);
-      if (!center) return;
+      const site = snapPointToMuscleAnchor(d, boneHit, world.x, world.y);
+      if (!site) return;
       linkDragRef.current = {
         kind: 'muscle',
         fromId: boneHit,
-        fromX: center.x,
-        fromY: center.y,
+        fromAnchor: site.anchor,
+        fromX: site.x,
+        fromY: site.y,
         toX: world.x,
         toY: world.y,
         hoverId: null,
+        hoverAnchor: null,
       };
     }
   };
@@ -797,11 +830,18 @@ export function EditorCanvas({
       drag.hoverId = target && hover !== drag.fromId ? hover : null;
     } else {
       const hover = hitBone(world.x, world.y, d, { hingeOnly: true });
-      const target =
-        hover != null && hover !== drag.fromId ? boneCenter(d, hover) : null;
-      drag.toX = target?.x ?? world.x;
-      drag.toY = target?.y ?? world.y;
-      drag.hoverId = target && hover !== drag.fromId ? hover : null;
+      if (hover != null && hover !== drag.fromId) {
+        const site = snapPointToMuscleAnchor(d, hover, world.x, world.y);
+        drag.toX = site?.x ?? world.x;
+        drag.toY = site?.y ?? world.y;
+        drag.hoverId = hover;
+        drag.hoverAnchor = site?.anchor ?? null;
+      } else {
+        drag.toX = world.x;
+        drag.toY = world.y;
+        drag.hoverId = null;
+        drag.hoverAnchor = null;
+      }
     }
   };
 
@@ -880,8 +920,25 @@ export function EditorCanvas({
           (b.startJointId === hit && b.endJointId === drag.fromId),
       );
       if (exists) return;
+      if (
+        boneGuideRef.current &&
+        isFeatureEnabled('guideRingBones') &&
+        !boneRigidRef.current
+      ) {
+        const next = addGuideBone(
+          d,
+          drag.fromId,
+          hit,
+          boneGuideFixedRef.current ? 'fixed' : 'hinge',
+        );
+        if (next) onChangeRef.current(next);
+        return;
+      }
       const solid =
         boneRigidRef.current && isFeatureEnabled('rigidStruts');
+      const throughIds = solid
+        ? []
+        : findGuideRingsForBoneSegment(d, drag.fromId, hit);
       onChangeRef.current({
         ...d,
         bones: [
@@ -891,6 +948,9 @@ export function EditorCanvas({
             startJointId: drag.fromId,
             endJointId: hit,
             ...(solid ? { rigid: true as const } : {}),
+            ...(throughIds.length > 0
+              ? { slidesThroughJointIds: throughIds }
+              : {}),
           },
         ],
       });
@@ -899,10 +959,23 @@ export function EditorCanvas({
 
     const hit = hitBone(world.x, world.y, d, { hingeOnly: true });
     if (hit == null || hit === drag.fromId) return;
+    const endSite =
+      snapPointToMuscleAnchor(d, hit, world.x, world.y) ??
+      ({ anchor: 0.5 as const, x: 0, y: 0 });
+    const startAnchor = normalizeMuscleAnchor(drag.fromAnchor);
+    const endAnchor = normalizeMuscleAnchor(
+      drag.hoverAnchor ?? endSite.anchor,
+    );
     const exists = d.muscles.some(
       (m) =>
-        (m.startBoneId === drag.fromId && m.endBoneId === hit) ||
-        (m.startBoneId === hit && m.endBoneId === drag.fromId),
+        ((m.startBoneId === drag.fromId &&
+          m.endBoneId === hit &&
+          normalizeMuscleAnchor(m.startAnchor) === startAnchor &&
+          normalizeMuscleAnchor(m.endAnchor) === endAnchor) ||
+          (m.startBoneId === hit &&
+            m.endBoneId === drag.fromId &&
+            normalizeMuscleAnchor(m.startAnchor) === endAnchor &&
+            normalizeMuscleAnchor(m.endAnchor) === startAnchor)),
     );
     if (exists) return;
     onChangeRef.current({
@@ -913,6 +986,8 @@ export function EditorCanvas({
           id: nextId(d.muscles),
           startBoneId: drag.fromId,
           endBoneId: hit,
+          ...(startAnchor !== 0.5 ? { startAnchor } : {}),
+          ...(endAnchor !== 0.5 ? { endAnchor } : {}),
           canExpand: true,
         },
       ],

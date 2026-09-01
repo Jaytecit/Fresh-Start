@@ -675,7 +675,7 @@ export function TrainDock(props: TrainDockProps) {
                 </ul>
                 <label
                   className="slider-row train-grip-slider"
-                  title="How hard planted feet stick at low speed and resist sliding the wrong way on every surface (ground, ramps, boxes). Fast forward scoot stays free (right for +X bodies, left for mirrored box/joust corners); 0 = off."
+                  title="How hard marked, planted feet stick at low speed and resist sliding the wrong way on supporting surfaces (ground, ramps, boxes). Side impacts and unmarked body parts are never braked. Fast forward scoot stays free (right for +X bodies, left for mirrored box/joust corners); 0 = off."
                 >
                   <span>Anti-scoot</span>
                   <input

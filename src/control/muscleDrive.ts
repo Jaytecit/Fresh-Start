@@ -9,6 +9,10 @@ export interface RuntimeMuscle {
   id: number;
   startBone: RAPIER.RigidBody;
   endBone: RAPIER.RigidBody;
+  /** Local Y on start bone capsule (0 = center). */
+  startLocalY: number;
+  /** Local Y on end bone capsule (0 = center). */
+  endLocalY: number;
   restLength: number;
   strength: number;
   canExpand: boolean;
@@ -37,14 +41,40 @@ export interface MuscleForceOptions {
   restLengthDrive?: number;
 }
 
-function boneCenter(body: RAPIER.RigidBody): { x: number; y: number } {
+/** World point of local (0, localY) on a Rapier 2D body. */
+export function boneLocalPoint(
+  body: RAPIER.RigidBody,
+  localY: number,
+): { x: number; y: number } {
   const t = body.translation();
-  return { x: t.x, y: t.y };
+  const ang = body.rotation();
+  const cos = Math.cos(ang);
+  const sin = Math.sin(ang);
+  return {
+    x: t.x - localY * sin,
+    y: t.y + localY * cos,
+  };
+}
+
+function pointVelocity(
+  body: RAPIER.RigidBody,
+  point: { x: number; y: number },
+): { x: number; y: number } {
+  const t = body.translation();
+  const v = body.linvel();
+  const w = body.angvel();
+  const rx = point.x - t.x;
+  const ry = point.y - t.y;
+  return {
+    x: v.x - w * ry,
+    y: v.y + w * rx,
+  };
 }
 
 /**
  * Always-on spring toward rest length + active contract/expand forces.
  * Control ∈ [-1, 1]: negative = expand, positive = contract (Evolution convention).
+ * Forces applied at attachment points (torque when anchors are off-center).
  */
 export function applyMuscleForces(
   muscles: RuntimeMuscle[],
@@ -62,16 +92,16 @@ export function applyMuscleForces(
   for (let i = 0; i < muscles.length; i++) {
     const m = muscles[i];
     const drive = Math.max(-1, Math.min(1, drives[i] ?? 0));
-    const a = boneCenter(m.startBone);
-    const b = boneCenter(m.endBone);
+    const a = boneLocalPoint(m.startBone, m.startLocalY);
+    const b = boneLocalPoint(m.endBone, m.endLocalY);
     const dx = b.x - a.x;
     const dy = b.y - a.y;
     const dist = Math.hypot(dx, dy) || 1e-6;
     const nx = dx / dist;
     const ny = dy / dist;
 
-    const velA = m.startBone.linvel();
-    const velB = m.endBone.linvel();
+    const velA = pointVelocity(m.startBone, a);
+    const velB = pointVelocity(m.endBone, b);
     const relVel = (velB.x - velA.x) * nx + (velB.y - velA.y) * ny;
 
     let targetRest = m.restLength;
@@ -96,10 +126,12 @@ export function applyMuscleForces(
 
     // netPull > 0: pull A toward B and B toward A.
     const netPull = springF + active;
+    const fx = netPull * nx;
+    const fy = netPull * ny;
     m.startBone.wakeUp();
     m.endBone.wakeUp();
-    m.startBone.addForce({ x: netPull * nx, y: netPull * ny }, true);
-    m.endBone.addForce({ x: -netPull * nx, y: -netPull * ny }, true);
+    m.startBone.addForceAtPoint({ x: fx, y: fy }, a, true);
+    m.endBone.addForceAtPoint({ x: -fx, y: -fy }, b, true);
 
     if (outVisual) {
       outVisual.push({

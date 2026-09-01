@@ -1,6 +1,7 @@
 /**
  * Shared Body / Brain / Trained labels, names, and filenames.
  */
+import { formatPhaseClockHz } from '../brain/constants';
 import type { TaskId } from '../brain/types';
 import { GOAL_CATALOG, getGoal, type GoalId } from '../goals/catalog';
 import type { SavedModel } from './savedModels';
@@ -33,13 +34,16 @@ export function goalTitleForTask(task: TaskId | GoalId | string): string {
   }
 }
 
-/** Disco-style trained display name: `Hopper · Boxing`. */
+/** Disco-style trained display name: `Hopper · Boxing · 2.5 Hz`. */
 export function displayNameForTrained(
   bodyName: string | undefined,
   task: TaskId | GoalId | string,
+  phaseClockHz?: number | null,
 ): string {
   const body = (bodyName ?? '').trim() || 'Creature';
-  return `${body} · ${goalTitleForTask(task)}`;
+  const base = `${body} · ${goalTitleForTask(task)}`;
+  if (phaseClockHz == null) return base;
+  return `${base} · ${formatPhaseClockHz(phaseClockHz)}`;
 }
 
 function slug(value: string): string {
@@ -58,15 +62,21 @@ export function bodyFileName(bodyName: string | undefined): string {
 export function brainFileName(
   bodyName: string | undefined,
   task: TaskId | GoalId | string,
+  phaseClockHz?: number | null,
 ): string {
-  return `${slug(bodyName || 'creature')}-${slug(goalTitleForTask(task))}.brain.json`;
+  const rhythm =
+    phaseClockHz == null ? '' : `-${slug(formatPhaseClockHz(phaseClockHz))}`;
+  return `${slug(bodyName || 'creature')}-${slug(goalTitleForTask(task))}${rhythm}.brain.json`;
 }
 
 export function trainedFileName(
   bodyName: string | undefined,
   task: TaskId | GoalId | string,
+  phaseClockHz?: number | null,
 ): string {
-  return `${slug(bodyName || 'creature')}-${slug(goalTitleForTask(task))}.trained.json`;
+  const rhythm =
+    phaseClockHz == null ? '' : `-${slug(formatPhaseClockHz(phaseClockHz))}`;
+  return `${slug(bodyName || 'creature')}-${slug(goalTitleForTask(task))}${rhythm}.trained.json`;
 }
 
 export function inferSavedModelKind(model: SavedModel): 'brain' | 'trained' {

@@ -1,6 +1,7 @@
 import { countDesignActuatorChannels } from '../brain/driveGroups';
 import {
   isRigidBoneDef,
+  jointIsMotorWheel,
   type CreatureDesign,
   type JointDef,
 } from '../creature/types';
@@ -70,7 +71,7 @@ export function computeRaceMetrics(design: CreatureDesign): RaceMetrics {
   for (const joint of design.joints) {
     totalMass += jointMass(design, joint);
     if (joint.isFoot) feet++;
-    if (joint.isWheel) wheels++;
+    if (jointIsMotorWheel(joint)) wheels++;
   }
 
   let aeroArea = 0;
@@ -106,7 +107,7 @@ function commonReasons(
 ): string[] {
   const reasons: string[] = [];
   if (!options.allowWheels && m.wheels > 0) {
-    reasons.push('Wheels are not permitted in this division.');
+    reasons.push('Motor wheels are not permitted in this division.');
   }
   if (!options.allowAero && m.aeroArea > 0.05) {
     reasons.push('Aero surfaces are not permitted in this division.');

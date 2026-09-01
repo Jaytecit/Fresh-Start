@@ -17,6 +17,15 @@ export type StripSelectGroup = {
   options: StripSelectOption[];
 };
 
+export type StripStatusFlags = {
+  /** Train sidebar — Evolve body traits (soft morph). */
+  morphEvolve?: boolean;
+  /** Train sidebar — Evolve structure (requires morph). */
+  structuralMorph?: boolean;
+  /** Train sidebar — Practice with messy bodies. */
+  messyBodies?: boolean;
+};
+
 interface Props {
   skill: SkillId;
   onSelectSkill: (id: SkillId) => void;
@@ -42,6 +51,40 @@ interface Props {
   brainOptions?: StripSelectOption[];
   onSelectBrain?: (id: string) => void;
   bodyBrainDisabled?: boolean;
+  /** Non-default Train gotchas buried in the sidebar (pills only when on). */
+  statusFlags?: StripStatusFlags;
+}
+
+type StatusPill = { key: string; label: string; tip: string };
+
+function buildStatusPills(flags: StripStatusFlags | undefined): StatusPill[] {
+  if (!flags) return [];
+  const pills: StatusPill[] = [];
+  if (flags.morphEvolve) {
+    pills.push({
+      key: 'morph',
+      label: 'Evolve body traits',
+      tip:
+        'Soft morph is on (Train sidebar). Training mutates mass, length, aero, and wheel torque with the brain — Play best uses your authored body, so results can diverge.',
+    });
+  }
+  if (flags.structuralMorph) {
+    pills.push({
+      key: 'structure',
+      label: 'Evolve structure',
+      tip:
+        'Structural morph is on. Training can grow or prune joints, bones, and muscles; the brain pads to a fixed max layout.',
+    });
+  }
+  if (flags.messyBodies) {
+    pills.push({
+      key: 'messy',
+      label: 'Messy bodies',
+      tip:
+        'Messy bodies is on. Each try jitters mass and limb length slightly (topology stays fixed).',
+    });
+  }
+  return pills;
 }
 
 function StripSelect({
@@ -130,6 +173,7 @@ export function ContextStrip({
   brainOptions = [],
   onSelectBrain,
   bodyBrainDisabled,
+  statusFlags,
 }: Props) {
   if (!showSkillTabs && !showGoals && !showEnv && !showBodyBrain) return null;
 
@@ -139,6 +183,8 @@ export function ContextStrip({
       (id !== 'boxing' || showBoxingSkill) &&
       (id !== 'jousting' || showJoustingSkill),
   );
+
+  const statusPills = buildStatusPills(statusFlags);
 
   return (
     <div className="context-strip" aria-label="Training context">
@@ -174,7 +220,13 @@ export function ContextStrip({
         </div>
       )}
 
-      <div className="context-strip-goals">
+      <div
+        className={
+          statusPills.length > 0
+            ? 'context-strip-goals context-strip-goals-tight'
+            : 'context-strip-goals'
+        }
+      >
         {showGoals && skill !== 'disco' ? (
           <>
             <HelpTip tip="Goal is what training scores for — distance, height, finish time, soft landing, and so on.">
@@ -193,6 +245,24 @@ export function ContextStrip({
           </p>
         ) : null}
       </div>
+
+      {statusPills.length > 0 && (
+        <div
+          className="context-strip-status"
+          aria-label="Training status"
+        >
+          <span className="context-strip-label">Status</span>
+          <div className="context-strip-status-pills">
+            {statusPills.map((pill) => (
+              <HelpTip key={pill.key} tip={pill.tip} wide>
+                <span className="context-strip-status-pill" title={pill.tip}>
+                  {pill.label}
+                </span>
+              </HelpTip>
+            ))}
+          </div>
+        </div>
+      )}
 
       {(showEnv || showBodyBrain) && (
         <div className="context-strip-pickers">
@@ -216,7 +286,7 @@ export function ContextStrip({
             <>
               <StripSelect
                 label="Body"
-                tip="Body is the creature in the workspace. Presets and saved library bodies appear here."
+                tip="Body is the creature in the workspace. Saved library bodies appear here."
                 value={bodyValue}
                 groups={bodyGroups}
                 disabled={bodyBrainDisabled}

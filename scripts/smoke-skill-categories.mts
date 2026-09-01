@@ -11,7 +11,6 @@ import {
 } from '../src/creature/presets.ts';
 import { BOXOBOT } from '../src/creature/boxoBot.ts';
 import { JOUSTBOT } from '../src/creature/joustBot.ts';
-import { ULTI_GROOVE_BOT_II } from '../src/creature/ultiGrooveBotII.ts';
 import { cloneDesign } from '../src/creature/types.ts';
 import {
   inferSkillPlacement,
@@ -49,22 +48,41 @@ function main(): void {
   const cart = inferSkillPlacement(MOTOR_CART);
   assert(cart.category === 'wheeled', `cart → ${cart.category}`);
 
+  const freeOnly = cloneDesign(SIMPLE_HOPPER);
+  freeOnly.joints = freeOnly.joints.map((j, i) =>
+    i === 0
+      ? { ...j, isWheel: true, wheelDrive: 'free' as const, isFoot: true }
+      : j,
+  );
+  const freePlace = inferSkillPlacement(freeOnly);
+  assert(
+    freePlace.category === 'walk_jump',
+    `free wheels alone → walk_jump, got ${freePlace.category}`,
+  );
+  assert(
+    isValidSkillPlacement(freeOnly, { category: 'walk_jump' }),
+    'free-wheel body stays valid in walk/jump',
+  );
+  assert(
+    !isValidSkillPlacement(freeOnly, { category: 'wheeled' }),
+    'free wheels alone cannot claim wheeled (motor) category',
+  );
+
   const boxer = inferSkillPlacement(BOXOBOT);
   assert(boxer.category === 'boxer', `boxobot → ${boxer.category}`);
 
   const joust = inferSkillPlacement(JOUSTBOT);
   assert(joust.category === 'joust', `joustbot → ${joust.category}`);
 
-  const dancer = inferSkillPlacement(ULTI_GROOVE_BOT_II);
   assert(
-    dancer.category === 'walk_jump',
-    `disco body must not auto-place into disco, got ${dancer.category}`,
+    hopper.category !== 'disco',
+    `walk body must not auto-place into disco, got ${hopper.category}`,
   );
   assert(
-    isValidSkillPlacement(ULTI_GROOVE_BOT_II, { category: 'disco' }),
+    isValidSkillPlacement(SIMPLE_HOPPER, { category: 'disco' }),
     'disco is always a valid manual move',
   );
-  const moved = resolveSkillPlacement(ULTI_GROOVE_BOT_II, { category: 'disco' });
+  const moved = resolveSkillPlacement(SIMPLE_HOPPER, { category: 'disco' });
   assert(moved.category === 'disco', 'manual disco override sticks');
 
   assert(
@@ -96,7 +114,17 @@ function main(): void {
     i === 0 ? { ...j, isWheel: true } : j,
   );
   const mixPlace = inferSkillPlacement(mixed);
-  assert(mixPlace.category === 'multi', `wing+wheel → ${mixPlace.category}`);
+  assert(mixPlace.category === 'multi', `wing+motor-wheel → ${mixPlace.category}`);
+
+  const freeWing = cloneDesign(SIMPLE_FLAPPER);
+  freeWing.joints = freeWing.joints.map((j, i) =>
+    i === 0 ? { ...j, isWheel: true, wheelDrive: 'free' as const } : j,
+  );
+  const freeWingPlace = inferSkillPlacement(freeWing);
+  assert(
+    freeWingPlace.category === 'flying' && freeWingPlace.flyingSub === 'wing',
+    `wing+free-wheel stays flying, got ${placementKey(freeWingPlace)}`,
+  );
 
   const invalid = resolveSkillPlacement(SIMPLE_HOPPER, { category: 'boxer' });
   assert(

@@ -8,6 +8,8 @@ import type { SecretGoalDefinition } from './definitions';
 export interface MorphologyTraits {
   footCount: number;
   wheelCount: number;
+  motorWheelCount: number;
+  freeWheelCount: number;
   headCount: number;
   gloveCount: number;
   hitTargetCount: number;
@@ -20,6 +22,8 @@ export interface MorphologyTraits {
 export function morphologyTraits(design: CreatureDesign): MorphologyTraits {
   let footCount = 0;
   let wheelCount = 0;
+  let motorWheelCount = 0;
+  let freeWheelCount = 0;
   let headCount = 0;
   let gloveCount = 0;
   let hitTargetCount = 0;
@@ -27,7 +31,11 @@ export function morphologyTraits(design: CreatureDesign): MorphologyTraits {
   let joustTargetCount = 0;
   for (const j of design.joints) {
     if (j.isFoot) footCount++;
-    if (j.isWheel) wheelCount++;
+    if (j.isWheel) {
+      wheelCount++;
+      if (j.wheelDrive === 'free') freeWheelCount++;
+      else motorWheelCount++;
+    }
     if (j.isHead) headCount++;
     if (j.isGlove) gloveCount++;
     if (j.isHitTarget) hitTargetCount++;
@@ -44,6 +52,8 @@ export function morphologyTraits(design: CreatureDesign): MorphologyTraits {
   return {
     footCount,
     wheelCount,
+    motorWheelCount,
+    freeWheelCount,
     headCount,
     gloveCount,
     hitTargetCount,

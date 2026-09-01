@@ -11,6 +11,7 @@ import {
   BRAIN_HZ,
   OBS_COUNT,
   RAYCAST_OBS_COUNT,
+  clampPhaseClockHz,
   type BrainHz,
 } from "./brain/constants";
 import {
@@ -134,7 +135,7 @@ import {
   analyzeAudioFile,
   lookaheadAtTime,
 } from "./audio/trackAnalysis";
-import { ULTI_GROOVE_BOT_II } from "./creature/ultiGrooveBotII";
+import { EMPTY_BODY } from "./creature/presets";
 import {
   CLOTH_DEFAULT_FINENESS,
   CLOTH_DEFAULT_STIFFNESS,
@@ -190,11 +191,9 @@ import {
 } from "./library/fileVocabulary";
 import {
   bodyFitsSkill,
-  bodyIsUnsaved,
   combatCornerLoadsIntoScene,
   explicitLoadDenialReason,
   trainSceneBody,
-  unsavedLeaveNotice,
 } from "./library/tabScenePolicy";
 import {
   SandboxShell,
@@ -216,7 +215,6 @@ import {
   loadHoverHelpEnabled,
   saveHoverHelpEnabled,
 } from "./help/hoverHelp";
-import { FLOPPY_CHAIN, PRESETS } from "./creature/presets";
 import { cloneDesign, type CreatureDesign } from "./creature/types";
 import { EditorCanvas, type EditTool } from "./editor/EditorCanvas";
 import {
@@ -271,6 +269,7 @@ import {
   saveActiveGoalId,
   type GoalId,
 } from "./goals/catalog";
+import { freeWheelDenialForGoal } from "./goals/bodyFit";
 import { BUNDLED_MODELS } from "./library/bundledModels";
 import {
   bodyFpFromModel,
@@ -320,12 +319,11 @@ import {
 } from "./library/jsonIO";
 import {
   isValidSkillPlacement,
-  loadAllPresetSkillOverrides,
-  savePresetSkillOverride,
   type SkillPlacement,
 } from "./library/skillCategories";
 import { createShare, fetchShare } from "./library/shareApi";
 import { clampCourseMarker } from "./brain/courseMarkers";
+import { clampScoreRegion } from "./brain/scoreRegions";
 import {
   deleteSavedModel,
   findSavedModelByName,
@@ -387,7 +385,7 @@ function ensureAppearance(design: CreatureDesign): CreatureDesign {
 
 const LANDING_SKILL: SkillId = "walking";
 const LANDING_GOAL: GoalId = "run";
-const LANDING_PRESET = FLOPPY_CHAIN;
+const LANDING_PRESET = EMPTY_BODY;
 
 export default function App() {
   const simulation = useMemo(() => new Simulation(), []);
@@ -408,6 +406,8 @@ export default function App() {
   const [tool, setTool] = useState<EditTool>("joint");
   /** G8 — bone tool draws solid struts instead of hinge bones. */
   const [boneRigid, setBoneRigid] = useState(false);
+  const [boneGuide, setBoneGuide] = useState(false);
+  const [boneGuideFixed, setBoneGuideFixed] = useState(false);
   /** H9 — material-draw cloth: joints clicked as pins (one at a time). */
   const [clothDraftPins, setClothDraftPins] = useState<number[]>([]);
   const [clothDraftFineness, setClothDraftFineness] = useState(
@@ -526,9 +526,6 @@ export default function App() {
     genome: Genome;
   } | null>(null);
   const [packages, setPackages] = useState<CreaturePackage[]>([]);
-  const [presetSkillOverrides, setPresetSkillOverrides] = useState<
-    Record<string, SkillPlacement>
-  >(() => loadAllPresetSkillOverrides());
   const [currentSkillOverride, setCurrentSkillOverride] = useState<{
     fp: string;
     placement: SkillPlacement;
@@ -546,10 +543,7 @@ export default function App() {
     ...DEFAULT_DISCO_AUTO,
   }));
   const [discoSlots, setDiscoSlots] = useState<DiscoSlotState[]>(() => [
-    {
-      design: cloneDesign(ULTI_GROOVE_BOT_II),
-      label: ULTI_GROOVE_BOT_II.name,
-    },
+    null,
     null,
     null,
     null,
@@ -723,7 +717,6 @@ export default function App() {
     view: "guided" | "quickstart";
   } | null>(null);
   const [dockCollapsed, setDockCollapsed] = useState(false);
-  const [dockInset, setDockInset] = useState(0);
   const [feelNotesOpen, setFeelNotesOpen] = useState(false);
   const [trainMoreOpen, setTrainMoreOpen] = useState(false);
   const [statsOpen, setStatsOpen] = useState(
@@ -741,10 +734,8 @@ export default function App() {
   const [perfFps, setPerfFps] = useState(0);
   const [perfFrameMs, setPerfFrameMs] = useState(0);
   const [immersive, setImmersive] = useState(false);
-  /** Edit menu creature picker: `preset:Name` | `pkg:id` | `custom`. */
-  const [selectedCreatureKey, setSelectedCreatureKey] = useState(
-    () => `preset:${LANDING_PRESET.name}`,
-  );
+  /** Edit menu creature picker: `pkg:id` | `custom`. */
+  const [selectedCreatureKey, setSelectedCreatureKey] = useState("custom");
   const [worldLibOpen, setWorldLibOpen] = useState(true);
   const [envTool, setEnvTool] = useState<EnvTool>("select");
   const [envSelection, setEnvSelection] = useState<EnvSelectionList>([]);
@@ -818,6 +809,13 @@ export default function App() {
     },
     [refreshModels],
   );
+  const applySavedPhaseClock = useCallback((hz: number | undefined) => {
+    if (typeof hz !== "number" || !Number.isFinite(hz)) return;
+    setGaKnobs((k) => ({
+      ...k,
+      phaseClockHz: clampPhaseClockHz(hz),
+    }));
+  }, []);
   const refreshEnvPackages = useCallback(() => {
     if (isFeatureEnabled("environmentsRepo")) {
       setEnvPackages(listEnvironmentsForUi());
@@ -1048,9 +1046,6 @@ export default function App() {
       setSelection(null);
     }
   }, [design, selection]);
-  useEffect(() => {
-    if (mode !== "sim" && mode !== "world") setDockInset(0);
-  }, [mode]);
   const hasCreature = design.joints.length > 0;
   const footMass = clampFootMass(design.footMass ?? FOOT_MASS_DEFAULT);
   const wheelMass = clampWheelMass(design.wheelMass ?? WHEEL_MASS_DEFAULT);
@@ -1112,7 +1107,6 @@ export default function App() {
     simulation.running = false;
     setMode("edit");
     setSandboxTab("edit");
-    setDockInset(0);
   }, [captureLiveElite, simulation]);
   /** World tab — env studio preview on SimCanvas (no train dock). */
   const enterWorld = useCallback(() => {
@@ -1131,7 +1125,6 @@ export default function App() {
     simulation.running = false;
     setMode("world");
     setSandboxTab("world");
-    setDockInset(0);
   }, [captureLiveElite, simulation]);
 
   useEffect(() => {
@@ -2524,9 +2517,15 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [mode, undo, editPhysics, design, selection, commitDesign]);
   const selectGoal = (id: GoalId) => {
+    const task = getGoal(id).task;
+    const deny = freeWheelDenialForGoal(designRef.current, task);
+    if (deny) {
+      setFlashNotice(deny);
+      return;
+    }
     setGoalId(id);
     saveActiveGoalId(id);
-    simulation.setTask(getGoal(id).task);
+    simulation.setTask(task);
     // Free-task goals share the same obs/actuator layout — keep the elite brain.
     captureLiveElite();
   };
@@ -2537,20 +2536,6 @@ export default function App() {
 
   const denyLoad = (message: string) => {
     setFlashNotice(message);
-  };
-
-  const flagUnsavedOnLeave = (fromTab: SandboxTabId) => {
-    const body = designRef.current;
-    const notice = unsavedLeaveNotice({
-      fromTab,
-      bodyUnsaved: bodyIsUnsaved(
-        body,
-        designBaselineRef.current,
-        `${body.name}\n${bodyFingerprint(body)}`,
-      ),
-      brainUnsaved: !!bestGenomeRef.current && !savedBrainLabelRef.current,
-    });
-    if (notice) setFlashNotice(notice);
   };
 
   const combatWorkspaceElite = () =>
@@ -2850,11 +2835,16 @@ export default function App() {
       return;
     }
     const next = defaultGoalForSkill(id);
-    setGoalId(next.id);
-    saveActiveGoalId(next.id);
-    simulation.setTask(next.task);
+    const preferred =
+      freeWheelDenialForGoal(designRef.current, next.task) != null &&
+      goalsForSkill(id).some((g) => g.id === 'roll')
+        ? getGoal('roll')
+        : next;
+    setGoalId(preferred.id);
+    saveActiveGoalId(preferred.id);
+    simulation.setTask(preferred.task);
     captureLiveElite();
-    maybeTransferWorkspaceElite(fromTask, next.task);
+    maybeTransferWorkspaceElite(fromTask, preferred.task);
   };
   /** Spawn `next` (or the current design) in the sim without changing tabs. */
   const syncDesignToSim = (designOverride?: CreatureDesign) => {
@@ -2924,7 +2914,6 @@ export default function App() {
     simulation.running = false;
     setMode("edit");
     setSandboxTab("edit");
-    setDockInset(0);
   };
   /** Drop the current design into the sim viewport and open Train. */
   const startSim = (designOverride?: CreatureDesign) => {
@@ -2937,7 +2926,6 @@ export default function App() {
     if (syncDesignToSim(next)) setSandboxTab("train");
   };
   const onSandboxTabChange = (tab: SandboxTabId) => {
-    if (tab !== sandboxTab) flagUnsavedOnLeave(sandboxTab);
     if (tab === "edit") {
       if (skill === "disco") leaveDiscoSkill();
       if (skill === "boxing") leaveBoxingSkill();
@@ -3107,6 +3095,7 @@ export default function App() {
       danceMeta?: import("./library/savedModels").DanceCurriculumMeta;
       boxingMeta?: import("./library/savedModels").BoxingModelMeta;
       joustingMeta?: import("./library/savedModels").JoustingModelMeta;
+      phaseClockHz?: number;
     },
     opts: { persistToLibrary: boolean },
   ) => {
@@ -3126,6 +3115,7 @@ export default function App() {
       shape: m.shape,
       genome: { weights: m.weights, fitness: m.fitness },
     });
+    applySavedPhaseClock(m.phaseClockHz);
     if (opts.persistToLibrary && isFeatureEnabled("savedModels")) {
       persistLibraryModel({
         name: m.name,
@@ -3136,6 +3126,9 @@ export default function App() {
         ...(m.danceMeta ? { danceMeta: m.danceMeta } : {}),
         ...(m.boxingMeta ? { boxingMeta: m.boxingMeta } : {}),
         ...(m.joustingMeta ? { joustingMeta: m.joustingMeta } : {}),
+        ...(typeof m.phaseClockHz === "number"
+          ? { phaseClockHz: m.phaseClockHz }
+          : {}),
       });
     }
     setSavedBrainLabel(m.name);
@@ -3218,7 +3211,11 @@ export default function App() {
       setShareDialogError(unnamedShare);
       return;
     }
-    const name = displayNameForTrained(design.name, activeTask);
+    const name = displayNameForTrained(
+      design.name,
+      activeTask,
+      gaKnobs.phaseClockHz,
+    );
     const boxingMeta =
       activeTask === "boxing"
         ? ({
@@ -3246,6 +3243,7 @@ export default function App() {
       design,
       ...(boxingMeta ? { boxingMeta } : {}),
       ...(joustingMeta ? { joustingMeta } : {}),
+      phaseClockHz: gaKnobs.phaseClockHz,
     });
     shareBusyRef.current = true;
     setShareBusy(true);
@@ -3297,19 +3295,6 @@ export default function App() {
   const loadCreatureByKey = (key: string) => {
     if (key === "custom" || key === "current" || !key) {
       setSelectedCreatureKey("custom");
-      return;
-    }
-    if (key.startsWith("preset:")) {
-      const name = key.slice("preset:".length);
-      const preset =
-        name === ULTI_GROOVE_BOT_II.name
-          ? ULTI_GROOVE_BOT_II
-          : PRESETS.find((p) => p.name === name);
-      if (preset) {
-        loadPreset(preset, key);
-        setBestGenome(null);
-        setSavedBrainLabel(null);
-      }
       return;
     }
     if (key.startsWith("pkg:") && isFeatureEnabled("creaturePackages")) {
@@ -3377,6 +3362,7 @@ export default function App() {
       },
     });
     setSavedBrainLabel(model.name);
+    applySavedPhaseClock(model.phaseClockHz);
     if (simulation.world) {
       if (!simulation.creature && body.joints.length > 0) {
         simulation.loadDesign(body);
@@ -3861,6 +3847,13 @@ export default function App() {
       setError("Add at least one muscle or wheel before evolving.");
       return;
     }
+    {
+      const deny = freeWheelDenialForGoal(design, activeTask);
+      if (deny) {
+        setFlashNotice(deny);
+        return;
+      }
+    }
     try {
       const resolvedSeed = resolveEvolveSeed(seedFrom);
       if (
@@ -4050,6 +4043,7 @@ export default function App() {
         return;
       }
       if (adapted !== bestGenome) setBestGenome(adapted);
+      bestGenomeRef.current = adapted;
       startBoxingLiveEvolve({
         shape: adapted.shape,
         weights: adapted.genome.weights,
@@ -4072,6 +4066,7 @@ export default function App() {
         return;
       }
       if (adapted !== bestGenome) setBestGenome(adapted);
+      bestGenomeRef.current = adapted;
       startJoustingLiveEvolve({
         shape: adapted.shape,
         weights: adapted.genome.weights,
@@ -4142,6 +4137,7 @@ export default function App() {
         genome: { weights: seed.weights, fitness: model.fitness },
       });
       setSavedBrainLabel(model.name);
+      applySavedPhaseClock(model.phaseClockHz);
       simulation.loadDesign(body);
       simulation.setTask("boxing");
       simulation.setBrain(seed.shape, seed.weights);
@@ -4178,6 +4174,7 @@ export default function App() {
         genome: { weights: seed.weights, fitness: model.fitness },
       });
       setSavedBrainLabel(model.name);
+      applySavedPhaseClock(model.phaseClockHz);
       simulation.loadDesign(body);
       simulation.setTask("jousting");
       simulation.setBrain(seed.shape, seed.weights);
@@ -4204,6 +4201,7 @@ export default function App() {
       genome: { weights: seed.weights, fitness: model.fitness, morph: seed.morph },
     });
     setSavedBrainLabel(model.name);
+    applySavedPhaseClock(model.phaseClockHz);
     simulation.loadDesign(body);
     simulation.setTask(model.task);
     simulation.setBrain(seed.shape, seed.weights);
@@ -4240,12 +4238,13 @@ export default function App() {
       divisionId: BoxingDivisionId;
     }) => {
       const pool = designCandidatePool(packages, BUNDLED_MODELS, design);
+      const elite = bestGenomeRef.current;
       const workspace =
-        bestGenome
+        elite
           ? {
               design,
-              shape: bestGenome.shape,
-              weights: bestGenome.genome.weights,
+              shape: elite.shape,
+              weights: elite.genome.weights,
             }
           : null;
       const fighterA = resolveBoxingCorner(opts.cornerA, {
@@ -4335,7 +4334,6 @@ export default function App() {
     },
     [
       applyBoxingEnvironment,
-      bestGenome,
       captureLiveElite,
       combatRoundSeconds,
       combatRounds,
@@ -4354,12 +4352,13 @@ export default function App() {
       divisionId: JoustingDivisionId;
     }) => {
       const pool = designCandidatePool(packages, BUNDLED_MODELS, design);
+      const elite = bestGenomeRef.current;
       const workspace =
-        bestGenome
+        elite
           ? {
               design,
-              shape: bestGenome.shape,
-              weights: bestGenome.genome.weights,
+              shape: elite.shape,
+              weights: elite.genome.weights,
             }
           : null;
       const fighterA = resolveJoustCorner(opts.cornerA, {
@@ -4447,7 +4446,6 @@ export default function App() {
     },
     [
       applyJoustingEnvironment,
-      bestGenome,
       captureLiveElite,
       combatRoundSeconds,
       combatRounds,
@@ -4606,7 +4604,11 @@ export default function App() {
       return;
     }
     if (adapted !== bestGenome) setBestGenome(adapted);
-    const name = displayNameForTrained(design.name, activeTask);
+    const name = displayNameForTrained(
+      design.name,
+      activeTask,
+      gaKnobs.phaseClockHz,
+    );
     const boxingMeta =
       activeTask === "boxing"
         ? ({
@@ -4635,6 +4637,7 @@ export default function App() {
         kind: opts.kind,
         ...(boxingMeta ? { boxingMeta } : {}),
         ...(joustingMeta ? { joustingMeta } : {}),
+        phaseClockHz: gaKnobs.phaseClockHz,
       })
     ) {
       return;
@@ -4643,7 +4646,7 @@ export default function App() {
     markDesignBaseline(design);
     if (opts.download) {
       downloadText(
-        trainedFileName(design.name, activeTask),
+        trainedFileName(design.name, activeTask, gaKnobs.phaseClockHz),
         exportModelJson({
           name,
           task: activeTask,
@@ -4653,6 +4656,7 @@ export default function App() {
           design,
           ...(boxingMeta ? { boxingMeta } : {}),
           ...(joustingMeta ? { joustingMeta } : {}),
+          phaseClockHz: gaKnobs.phaseClockHz,
         }),
       );
     }
@@ -4667,6 +4671,13 @@ export default function App() {
       if (!elite) return;
       const adapted = adaptEliteToDesign(elite, design, {
         task: activeTask,
+        sourceTask:
+          activeTask === "boxing" || activeTask === "jousting"
+            ? elite.shape.inputCount === OBS_COUNT ||
+              elite.shape.inputCount === RAYCAST_OBS_COUNT
+              ? "run"
+              : activeTask
+            : activeTask,
         raycast:
           isFeatureEnabled("raycastObservations") && raycastObservationsOn,
       });
@@ -4676,7 +4687,25 @@ export default function App() {
         );
         return;
       }
-      if (adapted !== elite) setBestGenome(adapted);
+      setBestGenome(adapted);
+      bestGenomeRef.current = adapted;
+      // Combat brains need an opponent — solo Play was filling loco obs only.
+      if (activeTask === "boxing" && isFeatureEnabled("boxingMode")) {
+        startBoxingMatch({
+          cornerA: { kind: "workspace" },
+          cornerB: { kind: "house", id: boxingSparringId },
+          divisionId: boxingDivisionId,
+        });
+        return;
+      }
+      if (activeTask === "jousting" && isFeatureEnabled("joustingMode")) {
+        startJoustMatch({
+          cornerA: { kind: "workspace" },
+          cornerB: { kind: "house", id: joustingSparringId },
+          divisionId: joustingDivisionId,
+        });
+        return;
+      }
       simulation.setTask(activeTask);
       simulation.loadDesign(design);
       setManualDrives(simulation.manualDrives.slice());
@@ -4898,19 +4927,6 @@ export default function App() {
   ];
   const trainBodyGroups = [
     { options: [{ value: "custom", label: "Current" }] },
-    {
-      label: "Presets",
-      options: [
-        ...PRESETS.map((p) => ({
-          value: `preset:${p.name}`,
-          label: p.name,
-        })),
-        {
-          value: `preset:${ULTI_GROOVE_BOT_II.name}`,
-          label: ULTI_GROOVE_BOT_II.name,
-        },
-      ],
-    },
     ...(isFeatureEnabled("creaturePackages") && packages.length > 0
       ? [
           {
@@ -4999,6 +5015,10 @@ export default function App() {
           setClothDraftStiffness,
           boneRigid,
           setBoneRigid,
+          boneGuide,
+          setBoneGuide,
+          boneGuideFixed,
+          setBoneGuideFixed,
           undo,
           undoCount,
           clearDesign,
@@ -5381,6 +5401,14 @@ export default function App() {
                 ),
               });
             }}
+            onPatchRegion={(id, patch) => {
+              commitEnv({
+                ...envDesign,
+                regions: (envDesign.regions ?? []).map((r) =>
+                  r.id === id ? clampScoreRegion({ ...r, ...patch }) : r,
+                ),
+              });
+            }}
             onEnsureCourse={() => {
               commitEnv(ensureCourseGates(envDesign));
             }}
@@ -5544,16 +5572,6 @@ export default function App() {
               aria-label="Load body"
             >
               <option value="custom">Current</option>
-              <optgroup label="Presets">
-                {PRESETS.map((p) => (
-                  <option key={p.name} value={`preset:${p.name}`}>
-                    {p.name}
-                  </option>
-                ))}
-                <option value={`preset:${ULTI_GROOVE_BOT_II.name}`}>
-                  {ULTI_GROOVE_BOT_II.name}
-                </option>
-              </optgroup>
               {isFeatureEnabled("creaturePackages") && packages.length > 0 && (
                 <optgroup label="Bodies">
                   {packages.map((pkg) => (
@@ -5614,6 +5632,10 @@ export default function App() {
               onSelect={setSelection}
               cameraRef={editorCamRef}
               boneRigid={boneRigid && isFeatureEnabled("rigidStruts")}
+              boneGuide={boneGuide && isFeatureEnabled("guideRingBones")}
+              boneGuideFixed={
+                boneGuideFixed && isFeatureEnabled("guideRingBones")
+              }
               clothDraftJointIds={clothDraftPins}
               onClothPinJoint={(jointId) => {
                 setClothDraftPins((prev) =>
@@ -5622,9 +5644,6 @@ export default function App() {
                     : [...prev, jointId],
                 );
               }}
-              viewportInsetBottom={
-                isFeatureEnabled("sandboxMenuShell") ? dockInset : 0
-              }
             />
           ) : mode === "world" ? (
             <EnvEditorCanvas
@@ -5636,17 +5655,11 @@ export default function App() {
               selection={envSelection}
               onSelect={setEnvSelection}
               referenceDesign={design}
-              viewportInsetBottom={
-                isFeatureEnabled("sandboxMenuShell") ? dockInset : 0
-              }
             />
           ) : (
             <SimCanvas
               simulation={simulation}
               evolveFocusKeys={evolveProgress.running}
-              viewportInsetBottom={
-                isFeatureEnabled("sandboxMenuShell") ? dockInset : 0
-              }
               greenscreen={skill === "disco" && discoGreenscreen}
               discoBallPos={
                 skill === "disco" && isFeatureEnabled("discoMode")
@@ -5771,7 +5784,6 @@ export default function App() {
                 ? (id) => void openSharedCreature(id)
                 : undefined
             }
-            presetSkillOverrides={presetSkillOverrides}
             currentSkillOverride={
               currentSkillOverride &&
               design.joints.length > 0 &&
@@ -5792,23 +5804,6 @@ export default function App() {
                     ? { fp: bodyFingerprint(design), placement }
                     : null,
                 );
-                return;
-              }
-              if (key.startsWith("preset:")) {
-                const name = key.slice("preset:".length);
-                const preset =
-                  name === ULTI_GROOVE_BOT_II.name
-                    ? ULTI_GROOVE_BOT_II
-                    : PRESETS.find((p) => p.name === name);
-                if (
-                  placement &&
-                  preset &&
-                  !isValidSkillPlacement(preset, placement)
-                ) {
-                  return;
-                }
-                savePresetSkillOverride(name, placement);
-                setPresetSkillOverrides(loadAllPresetSkillOverrides());
                 return;
               }
               if (key.startsWith("pkg:")) {
@@ -6026,6 +6021,18 @@ export default function App() {
                         brainOptions={trainBrainOptions}
                         onSelectBrain={applyTrainBrain}
                         bodyBrainDisabled={evolveProgress.running}
+                        statusFlags={{
+                          morphEvolve:
+                            isFeatureEnabled("morphEvolve") && morphEvolveOn,
+                          structuralMorph:
+                            isFeatureEnabled("morphEvolve") &&
+                            isFeatureEnabled("structuralMorphEvolve") &&
+                            morphEvolveOn &&
+                            structuralMorphOn,
+                          messyBodies:
+                            isFeatureEnabled("trainExperiences") &&
+                            messyBodies,
+                        }}
                       />
                       <WorkspaceStatus
                         bodyName={design.name}
@@ -6094,7 +6101,6 @@ export default function App() {
                 }
                 dockCollapsed={dockCollapsed}
                 onDockCollapsedChange={setDockCollapsed}
-                onDockHeightChange={setDockInset}
               />
             </>
           );

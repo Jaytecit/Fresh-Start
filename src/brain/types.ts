@@ -18,6 +18,8 @@ export type TaskId =
   /** Aero-agnostic airborne range. */
   | 'flight_distance'
   | 'rough'
+  /** Walk: free-wheel / friction roller travel. */
+  | 'roll'
   /** Timed course via C2.10 markers. */
   | 'sprint'
   /** Peak burst + travel. */
@@ -68,6 +70,11 @@ export function isMotorTask(task: TaskId): boolean {
     task === 'motor_hurdles' ||
     task === 'motor_sprint'
   );
+}
+
+/** Free-wheel Roll goal — skip plant-slide brake so rollers can coast. */
+export function isRollTask(task: TaskId): boolean {
+  return task === 'roll';
 }
 
 /** Observation-pack family — transfer is prefix-expand from loco, never a pack swap. */

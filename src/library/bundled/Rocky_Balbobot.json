@@ -1,0 +1,326 @@
+{
+  "kind": "freshstart-model",
+  "version": 1,
+  "name": "Rocky Balbobot · Boxing Points · 3.0 Hz",
+  "task": "boxing",
+  "shape": {
+    "inputCount": 24,
+    "hiddenCount": 32,
+    "outputCount": 14,
+    "weightCount": 1262
+  },
+  "weightsB64": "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",
+  "fitness": 1704.7067620844896,
+  "design": {
+    "name": "Rocky Balbobot",
+    "joints": [
+      {
+        "id": 16,
+        "x": -9,
+        "y": 5.5
+      },
+      {
+        "id": 19,
+        "x": -9.5,
+        "y": 5.5
+      },
+      {
+        "id": 21,
+        "x": -8,
+        "y": 5
+      },
+      {
+        "id": 22,
+        "x": -7.5,
+        "y": 6.5,
+        "isGlove": true
+      },
+      {
+        "id": 23,
+        "x": -8,
+        "y": 6.5,
+        "isGlove": true
+      },
+      {
+        "id": 24,
+        "x": -9,
+        "y": 6.5,
+        "isHead": true,
+        "isHitTarget": true,
+        "hitValue": 1
+      },
+      {
+        "id": 25,
+        "x": -10,
+        "y": 5.5
+      },
+      {
+        "id": 26,
+        "x": -8.5,
+        "y": 5.5
+      },
+      {
+        "id": 27,
+        "x": -9.5,
+        "y": 2.5
+      },
+      {
+        "id": 28,
+        "x": -7,
+        "y": 2
+      },
+      {
+        "id": 29,
+        "x": -6.5,
+        "y": 0.15,
+        "isFoot": true
+      },
+      {
+        "id": 31,
+        "x": -10,
+        "y": 0.15,
+        "isFoot": true
+      },
+      {
+        "id": 33,
+        "x": -9,
+        "y": 2.5
+      },
+      {
+        "id": 34,
+        "x": -9.5,
+        "y": 3.5
+      },
+      {
+        "id": 36,
+        "x": -8,
+        "y": 5.5
+      }
+    ],
+    "bones": [
+      {
+        "id": 24,
+        "startJointId": 21,
+        "endJointId": 19
+      },
+      {
+        "id": 25,
+        "startJointId": 22,
+        "endJointId": 21
+      },
+      {
+        "id": 32,
+        "startJointId": 19,
+        "endJointId": 16,
+        "rigid": true
+      },
+      {
+        "id": 38,
+        "startJointId": 24,
+        "endJointId": 16,
+        "rigid": true
+      },
+      {
+        "id": 39,
+        "startJointId": 25,
+        "endJointId": 16,
+        "rigid": true
+      },
+      {
+        "id": 40,
+        "startJointId": 26,
+        "endJointId": 16,
+        "rigid": true
+      },
+      {
+        "id": 41,
+        "startJointId": 25,
+        "endJointId": 24
+      },
+      {
+        "id": 42,
+        "startJointId": 24,
+        "endJointId": 26
+      },
+      {
+        "id": 49,
+        "startJointId": 33,
+        "endJointId": 27,
+        "rigid": true
+      },
+      {
+        "id": 53,
+        "startJointId": 19,
+        "endJointId": 34,
+        "rigid": true
+      },
+      {
+        "id": 55,
+        "startJointId": 34,
+        "endJointId": 36
+      },
+      {
+        "id": 56,
+        "startJointId": 19,
+        "endJointId": 36
+      },
+      {
+        "id": 58,
+        "startJointId": 28,
+        "endJointId": 29,
+        "rigid": true
+      },
+      {
+        "id": 59,
+        "startJointId": 27,
+        "endJointId": 31,
+        "rigid": true
+      },
+      {
+        "id": 60,
+        "startJointId": 19,
+        "endJointId": 33
+      },
+      {
+        "id": 61,
+        "startJointId": 34,
+        "endJointId": 27
+      },
+      {
+        "id": 62,
+        "startJointId": 33,
+        "endJointId": 28,
+        "rigid": true
+      },
+      {
+        "id": 65,
+        "startJointId": 28,
+        "endJointId": 34
+      },
+      {
+        "id": 66,
+        "startJointId": 28,
+        "endJointId": 27
+      },
+      {
+        "id": 67,
+        "startJointId": 33,
+        "endJointId": 31
+      },
+      {
+        "id": 68,
+        "startJointId": 23,
+        "endJointId": 36
+      },
+      {
+        "id": 69,
+        "startJointId": 21,
+        "endJointId": 26
+      },
+      {
+        "id": 70,
+        "startJointId": 25,
+        "endJointId": 27
+      }
+    ],
+    "muscles": [
+      {
+        "id": 9,
+        "startBoneId": 25,
+        "endBoneId": 24,
+        "canExpand": true
+      },
+      {
+        "id": 12,
+        "startBoneId": 41,
+        "endBoneId": 24,
+        "canExpand": true
+      },
+      {
+        "id": 15,
+        "startBoneId": 25,
+        "endBoneId": 42,
+        "canExpand": true
+      },
+      {
+        "id": 17,
+        "startBoneId": 66,
+        "endBoneId": 60,
+        "canExpand": true
+      },
+      {
+        "id": 18,
+        "startBoneId": 65,
+        "endBoneId": 55,
+        "canExpand": true
+      },
+      {
+        "id": 19,
+        "startBoneId": 68,
+        "endBoneId": 42,
+        "canExpand": true
+      },
+      {
+        "id": 20,
+        "startBoneId": 68,
+        "endBoneId": 41,
+        "canExpand": true
+      },
+      {
+        "id": 21,
+        "startBoneId": 56,
+        "endBoneId": 66,
+        "canExpand": true
+      },
+      {
+        "id": 22,
+        "startBoneId": 56,
+        "endBoneId": 60,
+        "canExpand": true
+      },
+      {
+        "id": 23,
+        "startBoneId": 25,
+        "endBoneId": 41,
+        "canExpand": true
+      },
+      {
+        "id": 24,
+        "startBoneId": 56,
+        "endBoneId": 41,
+        "canExpand": true
+      },
+      {
+        "id": 25,
+        "startBoneId": 42,
+        "endBoneId": 24,
+        "canExpand": true
+      },
+      {
+        "id": 26,
+        "startBoneId": 70,
+        "endBoneId": 60,
+        "canExpand": true
+      },
+      {
+        "id": 27,
+        "startBoneId": 41,
+        "endBoneId": 67,
+        "canExpand": true
+      }
+    ],
+    "appearance": {
+      "version": 1,
+      "googlyEyes": [],
+      "bodyParts": [],
+      "cloth": []
+    }
+  },
+  "boxingMeta": {
+    "divisionId": "upright",
+    "ruleVersion": 1,
+    "obsPackVersion": 3,
+    "brainHz": 30
+  },
+  "phaseClockHz": 3
+}

@@ -234,12 +234,28 @@ export function TrainSidebar(p: TrainSidebarProps) {
                     <strong>How to train</strong>
                     <ol>
                       <li>Pick Skill, Goal, and Environment above</li>
-                      <li>Press Evolve — many brains try the course</li>
-                      <li>Play best to watch the winner</li>
+                      <li>
+                        {activeTask === "boxing"
+                          ? "Press Evolve — trainee + sparring pairs on open ground"
+                          : activeTask === "jousting"
+                            ? "Press Evolve — trainee + sparring pairs on the lane"
+                            : "Press Evolve — many brains try the course"}
+                      </li>
+                      <li>
+                        {activeTask === "boxing" || activeTask === "jousting"
+                          ? "Play best spars your elite vs the house dummy (not solo)"
+                          : "Play best to watch the winner"}
+                      </li>
                       <li>
                         Save trained stores{" "}
-                        <code>{displayNameForTrained(design.name || "Creature", activeTask)}</code>{" "}
-                        (body + brain + goal)
+                        <code>
+                          {displayNameForTrained(
+                            design.name || "Creature",
+                            activeTask,
+                            gaKnobs.phaseClockHz,
+                          )}
+                        </code>{" "}
+                        (body + brain + goal + rhythm)
                       </li>
                     </ol>
                     <button
@@ -368,6 +384,7 @@ export function TrainSidebar(p: TrainSidebarProps) {
                   {(
                     [
                       ["distance", "Distance"],
+                      ["speed", "Speed"],
                       ["upright", "Stay upright"],
                       ["dontFall", "Don’t fall"],
                     ] as const

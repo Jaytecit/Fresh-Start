@@ -176,12 +176,16 @@ export function applyMorphToDesign(
     const wantWheel = (m.wheelOn[i] ?? 0) >= 0.5;
     if (wantWheel && (j.isFoot || j.isWheel)) {
       j.isWheel = true;
-      j.motorStrength = m.motorStrength[i] ?? 1;
+      if (j.wheelDrive !== 'free') {
+        j.motorStrength = m.motorStrength[i] ?? 1;
+        delete j.wheelDrive;
+      }
     } else if (!wantWheel && j.isWheel && !j.isFoot) {
       // Keep authored wheels; only clear morph-added wheels on non-feet.
       delete j.isWheel;
       delete j.motorStrength;
-    } else if (j.isWheel) {
+      delete j.wheelDrive;
+    } else if (j.isWheel && j.wheelDrive !== 'free') {
       j.motorStrength = m.motorStrength[i] ?? j.motorStrength ?? 1;
     }
   }

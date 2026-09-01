@@ -14,6 +14,11 @@ export const GRAVITY_Y = -38;
 
 export const JOINT_RADIUS = 0.28;
 export const BONE_HALF_WIDTH = 0.14;
+/**
+ * Prismatic travel inset so a sliding bone’s end joint centers stop at the
+ * guide ring instead of passing through (world units along the bone axis).
+ */
+export const GUIDE_RING_SLIDE_STOP_INSET = JOINT_RADIUS;
 
 /**
  * Soft CCD prediction distance (m) on creature joints/bones when moving fast.
@@ -35,7 +40,15 @@ export const BOXING_TARGET_PROBE_RADIUS = JOINT_RADIUS * 1.65;
 export const BOXING_MIN_CLOSING_SPEED = 0.35;
 export const BOXING_MAX_POWER = 80;
 export const BOXING_HIT_COOLDOWN = 0.16;
-export const BOXING_SPAWN_X = 12;
+/** Exhibition / match corners (ring half-width 27.5). */
+export const BOXING_SPAWN_X = 6;
+/**
+ * Live-train half-gap as a fraction of the pair’s engage-max width.
+ * Kept short so approach is learnable; pairs still start just outside the band.
+ */
+export const BOXING_TRAIN_SPAWN_ENGAGE_FRAC = 0.6;
+/** Floor for train half-gap (world units). */
+export const BOXING_TRAIN_SPAWN_MIN = 2.2;
 export const BOXING_RING_HALF_WIDTH = 27.5;
 export const BOXING_RING_WALL_WIDTH = 1.75;
 export const BOXING_RING_WALL_HEIGHT = 17.5;
@@ -127,7 +140,7 @@ export const FOOT_ANGULAR_DAMPING = 0.85;
 export const GROUND_Y = 0;
 
 /**
- * Plant slide / purchase band (Idle settle + Evolve/brain).
+ * Marked-foot plant slide / purchase band (Idle settle + Evolve/brain).
  * Skipped for flight/motor tasks. Strength scales with Train-dock Anti-scoot.
  */
 export const PLANT_SLIDE_Y = 0.42;

@@ -120,7 +120,7 @@ export const featureFlags = {
   launchTower: true,
   /** Launch pad obstacle (contact → authored apex boost). */
   launchPads: true,
-  /** Score regions (penalty / reward AABBs, time-in-zone). */
+  /** Score regions (continuous + one-shot reward/penalty AABBs). */
   scoreRegions: true,
   /** End individual try once a landing region credits. */
   endEpisodeOnLanding: true,
@@ -130,10 +130,14 @@ export const featureFlags = {
   worldObjects: false,
   /** Wheels / motor wheels. */
   motorWheels: true,
+  /** Free (un-motorised) wheels — friction rollers, no torque channels. */
+  freeWheels: true,
   /** Joint angular limits. */
   jointAngularLimits: false,
   /** Rigid struts / solid connectors (fixed joint, no capsule). */
   rigidStruts: true,
+  /** Guide-ring bones (midpoint bearing + prismatic through-bone). */
+  guideRingBones: true,
   /** Area lift/drag forces. */
   aeroLikeForces: true,
   /** Structural aero part types (wing / glider / parachute). */

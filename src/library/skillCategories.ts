@@ -2,6 +2,7 @@
  * Creature Library skill categories — auto-place from body type; Disco is manual.
  */
 import type { AeroType, CreatureDesign } from '../creature/types';
+import { jointIsMotorWheel } from '../creature/types';
 import { isFeatureEnabled } from '../port/featureFlags';
 
 export type SkillCategoryId =
@@ -45,7 +46,7 @@ export const SKILL_CATEGORIES: readonly SkillCategoryDef[] = [
   {
     id: 'wheeled',
     label: 'Wheeled',
-    hint: 'Motor wheels.',
+    hint: 'Motor wheels (torque-driven).',
   },
   {
     id: 'joust',
@@ -99,7 +100,7 @@ export function skillTypeFlags(design: CreatureDesign): SkillTypeFlags {
   const flyingSubs = new Set<FlyingSubcategory>();
   let aeroArea = 0;
   for (const j of design.joints) {
-    if (j.isWheel) wheeled++;
+    if (jointIsMotorWheel(j)) wheeled++;
     if (j.isGlove) gloves++;
     if (j.isHitTarget) hitTargets++;
     if (j.isLance) lances++;

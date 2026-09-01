@@ -6,21 +6,17 @@
  */
 import { boxingEligibility, type BoxingDivisionId } from '../boxing/divisions';
 import type { CombatCornerValue } from '../combat/types';
-import type { SandboxTabId } from '../components/SandboxShell';
 import { BOXOBOT } from '../creature/boxoBot';
 import { JOUSTBOT } from '../creature/joustBot';
-import { FLOPPY_CHAIN } from '../creature/presets';
+import { EMPTY_BODY } from '../creature/presets';
 import type { CreatureDesign } from '../creature/types';
-import { ULTI_GROOVE_BOT_II } from '../creature/ultiGrooveBotII';
 import { joustingEligibility, type JoustingDivisionId } from '../jousting/eligibility';
-import { isUnnamedBody } from './fileVocabulary';
 import type { SkillId } from '../skills/skills';
 
 export function defaultBodyForSkill(skill: SkillId): CreatureDesign {
   if (skill === 'boxing') return BOXOBOT;
   if (skill === 'jousting') return JOUSTBOT;
-  if (skill === 'disco') return ULTI_GROOVE_BOT_II;
-  return FLOPPY_CHAIN;
+  return EMPTY_BODY;
 }
 
 export function bodyFitsSkill(
@@ -85,31 +81,5 @@ export function combatCornerLoadsIntoScene(
 ): boolean {
   if (corner.kind === 'workspace') return workspaceReady;
   if (corner.kind === 'saved') return true;
-  return corner.id === 'boxobot-v2t';
-}
-
-export function bodyIsUnsaved(
-  design: CreatureDesign,
-  baselineFingerprint: string,
-  fingerprint: string,
-): boolean {
-  if (design.joints.length === 0) return false;
-  if (isUnnamedBody(design.name)) return true;
-  return fingerprint !== baselineFingerprint;
-}
-
-export function unsavedLeaveNotice(opts: {
-  fromTab: SandboxTabId;
-  bodyUnsaved: boolean;
-  brainUnsaved: boolean;
-}): string | null {
-  if (opts.fromTab !== 'edit' && opts.fromTab !== 'train') return null;
-  const bits: string[] = [];
-  if (opts.bodyUnsaved) bits.push('an unsaved body');
-  if (opts.fromTab === 'train' && opts.brainUnsaved) {
-    bits.push('an unsaved brain');
-  }
-  if (bits.length === 0) return null;
-  const tab = opts.fromTab === 'edit' ? 'Build' : 'Train';
-  return `Leaving ${tab} with ${bits.join(' and ')}. Save it from the Library or Train dock if you want to keep it.`;
+  return false;
 }

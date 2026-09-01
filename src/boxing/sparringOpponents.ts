@@ -1,6 +1,6 @@
 /**
  * Versioned Boxing sparring partners.
- * Level 1 is a random-weight dummy; Level 2 is the bundled BoxoBot V2T brain.
+ * Level 1 is a random-weight dummy; Level 2 is the bundled Rocky Balbobot brain.
  */
 import { BOXING_OBS_COUNT } from '../brain/boxingObs';
 import { countDesignActuatorChannels } from '../brain/driveGroups';
@@ -8,12 +8,12 @@ import { cloneWeights, createRng, makeShape, randomWeights } from '../brain/netw
 import type { NetworkShape } from '../brain/types';
 import { BOXOBOT } from '../creature/boxoBot';
 import { cloneDesign, type CreatureDesign } from '../creature/types';
-import boxoBotV2TRaw from '../library/bundled/BoxoBot_V2T.json';
+import rockyBalbobotRaw from '../library/bundled/Rocky_Balbobot.json';
 import { importModelJson } from '../library/jsonIO';
 import type { BoxingDivisionId } from './divisions';
 import { GROUNDED_FIGHTER } from './referenceFighters';
 
-export type SparringOpponentId = 'dummy' | 'boxobot-v2t';
+export type SparringOpponentId = 'dummy' | 'rocky-balbobot';
 
 export interface SparringOpponentDef {
   id: SparringOpponentId;
@@ -36,24 +36,24 @@ export const SPARRING_OPPONENTS: readonly SparringOpponentDef[] = [
     divisions: ['upright', 'grounded', 'open-frame'],
   },
   {
-    id: 'boxobot-v2t',
+    id: 'rocky-balbobot',
     level: 2,
-    shortLabel: 'BoxoBot V2T',
-    description: 'Trained upright boxer that punches back.',
+    shortLabel: 'Rocky Balbobot',
+    description: 'Trained upright boxer that punches back (Hard).',
     divisions: ['upright', 'open-frame'],
   },
 ] as const;
 
-const parsedV2T = importModelJson(JSON.stringify(boxoBotV2TRaw));
-if (!parsedV2T.ok) {
-  throw new Error(`Bundled BoxoBot V2T is invalid: ${parsedV2T.error}`);
+const parsedRocky = importModelJson(JSON.stringify(rockyBalbobotRaw));
+if (!parsedRocky.ok) {
+  throw new Error(`Bundled Rocky Balbobot is invalid: ${parsedRocky.error}`);
 }
 
-export const BOXOBOT_V2: CreatureDesign = cloneDesign(parsedV2T.value.design);
-export const BOXOBOT_V2T_NAME = parsedV2T.value.name;
-export const BOXOBOT_V2T_FITNESS = parsedV2T.value.fitness;
-const BOXOBOT_V2T_SHAPE: NetworkShape = { ...parsedV2T.value.shape };
-const BOXOBOT_V2T_WEIGHTS = parsedV2T.value.weights;
+export const ROCKY_BALBOBOT: CreatureDesign = cloneDesign(parsedRocky.value.design);
+export const ROCKY_BALBOBOT_NAME = parsedRocky.value.name;
+export const ROCKY_BALBOBOT_FITNESS = parsedRocky.value.fitness;
+const ROCKY_BALBOBOT_SHAPE: NetworkShape = { ...parsedRocky.value.shape };
+const ROCKY_BALBOBOT_WEIGHTS = parsedRocky.value.weights;
 
 function boxingShapeFor(design: CreatureDesign): NetworkShape {
   const channels = countDesignActuatorChannels(design, true);
@@ -89,7 +89,7 @@ export function sparringOpponentLabel(
   id: SparringOpponentId,
   divisionId: BoxingDivisionId,
 ): string {
-  if (id === 'boxobot-v2t') return BOXOBOT_V2T_NAME;
+  if (id === 'rocky-balbobot') return ROCKY_BALBOBOT_NAME;
   const body = dummySparringDesign(divisionId);
   return `Dummy (${body.name})`;
 }
@@ -102,7 +102,7 @@ export function parseSparringSelectValue(
   value: string,
 ): SparringOpponentId | null {
   if (value === 'sparring:dummy') return 'dummy';
-  if (value === 'sparring:boxobot-v2t') return 'boxobot-v2t';
+  if (value === 'sparring:rocky-balbobot') return 'rocky-balbobot';
   return null;
 }
 
@@ -122,26 +122,26 @@ export function resolveSparringOpponent(
   seed = 1,
 ): ResolvedSparringOpponent {
   const id = normalizeSparringOpponentId(divisionId, opponentId);
-  if (id === 'boxobot-v2t') {
-    const design = cloneDesign(BOXOBOT_V2);
+  if (id === 'rocky-balbobot') {
+    const design = cloneDesign(ROCKY_BALBOBOT);
     const expected = boxingShapeFor(design);
     if (
-      expected.inputCount !== BOXOBOT_V2T_SHAPE.inputCount ||
-      expected.hiddenCount !== BOXOBOT_V2T_SHAPE.hiddenCount ||
-      expected.outputCount !== BOXOBOT_V2T_SHAPE.outputCount ||
-      expected.weightCount !== BOXOBOT_V2T_SHAPE.weightCount ||
-      BOXOBOT_V2T_WEIGHTS.length !== BOXOBOT_V2T_SHAPE.weightCount
+      expected.inputCount !== ROCKY_BALBOBOT_SHAPE.inputCount ||
+      expected.hiddenCount !== ROCKY_BALBOBOT_SHAPE.hiddenCount ||
+      expected.outputCount !== ROCKY_BALBOBOT_SHAPE.outputCount ||
+      expected.weightCount !== ROCKY_BALBOBOT_SHAPE.weightCount ||
+      ROCKY_BALBOBOT_WEIGHTS.length !== ROCKY_BALBOBOT_SHAPE.weightCount
     ) {
-      throw new Error('BoxoBot V2T brain does not match its body');
+      throw new Error('Rocky Balbobot brain does not match its body');
     }
     return {
       id,
-      name: BOXOBOT_V2T_NAME,
+      name: ROCKY_BALBOBOT_NAME,
       level: 2,
       trained: true,
       design,
-      shape: { ...BOXOBOT_V2T_SHAPE },
-      weights: cloneWeights(BOXOBOT_V2T_WEIGHTS),
+      shape: { ...ROCKY_BALBOBOT_SHAPE },
+      weights: cloneWeights(ROCKY_BALBOBOT_WEIGHTS),
     };
   }
 

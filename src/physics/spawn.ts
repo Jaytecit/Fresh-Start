@@ -1,6 +1,15 @@
 import type { AeroType, CreatureDesign } from '../creature/types';
-import { isRigidBoneDef } from '../creature/types';
-import type { RuntimeMuscle } from '../control/muscleDrive';
+import {
+  isFixedGuideRing,
+  isRigidBoneDef,
+  isSlidingBoneDef,
+  muscleAnchorLocalY,
+  slidingGuideRingIds,
+} from '../creature/types';
+import {
+  boneLocalPoint,
+  type RuntimeMuscle,
+} from '../control/muscleDrive';
 import { isFeatureEnabled } from '../port/featureFlags';
 import {
   ANGULAR_DAMPING,
@@ -9,6 +18,7 @@ import {
   BONE_HALF_WIDTH,
   DEFAULT_BONE_MASS,
   DEFAULT_JOINT_MASS,
+  GUIDE_RING_SLIDE_STOP_INSET,
   clampFootMass,
   clampWheelMass,
   clampWheelRadius,
@@ -51,6 +61,7 @@ export interface RuntimeJoint {
   isHitTarget?: boolean;
   hitValue?: number;
   isWheel?: boolean;
+  wheelDrive?: 'motor' | 'free';
   motorStrength?: number;
 }
 
@@ -81,6 +92,11 @@ export interface SpawnedCreature {
   struts: RuntimeStrut[];
   muscles: RuntimeMuscle[];
   impulseJoints: RAPIER.ImpulseJoint[];
+  /**
+   * Unrotated helper bodies for guide-ring prismatics (see spawn sliding path).
+   * Not rendered; removed in destroyCreature.
+   */
+  guideCarriages: RAPIER.RigidBody[];
   /**
    * Max design-space Y among marked heads (0 = upright scoring inactive).
    * Used as the intended vertical target for head height.
@@ -227,7 +243,11 @@ export function spawnCreature(
       isHitTarget: j.isHitTarget,
       hitValue: j.hitValue,
       isWheel: j.isWheel,
-      motorStrength: j.motorStrength,
+      ...(j.isWheel && j.wheelDrive === 'free'
+        ? { wheelDrive: 'free' as const }
+        : {}),
+      motorStrength:
+        j.isWheel && j.wheelDrive !== 'free' ? j.motorStrength : undefined,
     });
   }
 
@@ -235,8 +255,11 @@ export function spawnCreature(
   const struts: RuntimeStrut[] = [];
   const boneBodies = new Map<number, RAPIER.RigidBody>();
   const impulseJoints: RAPIER.ImpulseJoint[] = [];
+  const guideCarriages: RAPIER.RigidBody[] = [];
   const useRigidStruts = isFeatureEnabled('rigidStruts');
+  const useGuideRings = isFeatureEnabled('guideRingBones');
 
+  const jointById = new Map(design.joints.map((j) => [j.id, j]));
   for (const b of design.bones) {
     const start = jdefs.get(b.startJointId);
     const end = jdefs.get(b.endJointId);
@@ -251,8 +274,15 @@ export function spawnCreature(
     const length = Math.hypot(dx, dy) || 0.01;
     const halfLength = length / 2;
 
+    const startJ = jointById.get(b.startJointId);
+    const endJ = jointById.get(b.endJointId);
+    const fixedGuideHalf =
+      useGuideRings &&
+      ((startJ != null && isFixedGuideRing(startJ)) ||
+        (endJ != null && isFixedGuideRing(endJ)));
     // G8 — solid strut: fixed joint only (no capsule / no hinge DOF).
-    if (useRigidStruts && isRigidBoneDef(b)) {
+    // Fixed guide halves (ring guideRingMode=fixed) use the same path.
+    if ((useRigidStruts && isRigidBoneDef(b)) || fixedGuideHalf) {
       const ta = startBody.translation();
       const tb = endBody.translation();
       // Force start origin onto the point on end that currently coincides with it.
@@ -314,6 +344,79 @@ export function spawnCreature(
     );
     impulseJoints.push(hj1, hj2);
 
+    // Guide rings: one prismatic per ring (axle through one or more bearings).
+    //
+    // Rapier JS prismatic() takes a single local axis for *both* bodies. Our bone
+    // capsules are rotated (local Y = bone axis), so passing the world slide dir
+    // misaligns body2's free axis and the bone swings through the ring. Fix:
+    // unrotated "carriage" at the ring, fixed to the bone, prismatic ring↔carriage
+    // (both identity frames at spawn so the axis matches).
+    if (useGuideRings && isSlidingBoneDef(b)) {
+      const dirX = dx / length;
+      const dirY = dy / length;
+      const boneAngle = angle - Math.PI / 2;
+      const inset = Math.min(
+        GUIDE_RING_SLIDE_STOP_INSET,
+        Math.max(0, halfLength * 0.45),
+      );
+      for (const ringId of slidingGuideRingIds(b)) {
+        const ringDef = jdefs.get(ringId);
+        const ringBody = jointBodies.get(ringId);
+        if (!ringDef || !ringBody) {
+          throw new Error(
+            `Bone ${b.id} slidesThrough joint ${ringId} references a missing joint`,
+          );
+        }
+        if (ringId === b.startJointId || ringId === b.endJointId) {
+          throw new Error(
+            `Bone ${b.id} cannot slide through one of its own end joints`,
+          );
+        }
+        const ringX = ringDef.x + ox;
+        const ringY = ringDef.y + oy;
+        const along = (ringX - cx) * dirX + (ringY - cy) * dirY;
+        const minLim = along - halfLength + inset;
+        const maxLim = along + halfLength - inset;
+
+        const carriage = world.createRigidBody(
+          RAPIER.RigidBodyDesc.dynamic()
+            .setTranslation(ringX, ringY)
+            .setLinearDamping(LINEAR_DAMPING)
+            .setAngularDamping(ANGULAR_DAMPING)
+            // No collider — mass only so the helper participates in the island.
+            .setAdditionalMass(0.05),
+        );
+        guideCarriages.push(carriage);
+
+        const weld = world.createImpulseJoint(
+          RAPIER.JointData.fixed(
+            { x: 0, y: 0 },
+            0,
+            { x: 0, y: along },
+            -boneAngle,
+          ),
+          carriage,
+          body,
+          true,
+        );
+        weld.setContactsEnabled(false);
+        impulseJoints.push(weld);
+
+        const jd = RAPIER.JointData.prismatic(
+          { x: 0, y: 0 },
+          { x: 0, y: 0 },
+          { x: dirX, y: dirY },
+        );
+        if (maxLim > minLim) {
+          jd.limitsEnabled = true;
+          jd.limits = [minLim, maxLim];
+        }
+        const pj = world.createImpulseJoint(jd, ringBody, carriage, true);
+        pj.setContactsEnabled(false);
+        impulseJoints.push(pj);
+      }
+    }
+
     boneBodies.set(b.id, body);
     bones.push({
       id: b.id,
@@ -348,28 +451,43 @@ export function spawnCreature(
   // Ground was created without groups (default 0xFFFF_FFFF) — interacts with all.
 
   const muscles: RuntimeMuscle[] = [];
+  const boneById = new Map(bones.map((b) => [b.id, b]));
   for (const m of design.muscles) {
     const startBone = boneBodies.get(m.startBoneId);
     const endBone = boneBodies.get(m.endBoneId);
-    if (!startBone || !endBone) {
+    const startRt = boneById.get(m.startBoneId);
+    const endRt = boneById.get(m.endBoneId);
+    if (!startBone || !endBone || !startRt || !endRt) {
       throw new Error(
-        `Muscle ${m.id} references missing hinge bones (rigid struts cannot host muscles)`,
+        `Muscle ${m.id} references missing hinge bones (rigid / fixed-guide halves cannot host muscles)`,
       );
     }
-    const a = startBone.translation();
-    const b = endBone.translation();
+    const startLocalY = muscleAnchorLocalY(startRt.halfLength, m.startAnchor);
+    const endLocalY = muscleAnchorLocalY(endRt.halfLength, m.endAnchor);
+    const a = boneLocalPoint(startBone, startLocalY);
+    const b = boneLocalPoint(endBone, endLocalY);
     const restLength = Math.hypot(b.x - a.x, b.y - a.y) || 0.01;
     muscles.push({
       id: m.id,
       startBone,
       endBone,
+      startLocalY,
+      endLocalY,
       restLength,
       strength: m.strength ?? MUSCLE_MAX_FORCE,
       canExpand: m.canExpand !== false,
     });
   }
 
-  return { joints, bones, struts, muscles, impulseJoints, designedHeadY };
+  return {
+    joints,
+    bones,
+    struts,
+    muscles,
+    impulseJoints,
+    guideCarriages,
+    designedHeadY,
+  };
 }
 
 /** Rapier packs membership in low 16 bits, filter in high 16 bits. */
@@ -384,6 +502,9 @@ export function destroyCreature(world: RAPIER.World, creature: SpawnedCreature):
   for (const b of creature.bones) {
     world.removeRigidBody(b.body);
   }
+  for (const c of creature.guideCarriages ?? []) {
+    world.removeRigidBody(c);
+  }
   for (const j of creature.joints) {
     world.removeRigidBody(j.body);
   }
@@ -392,4 +513,5 @@ export function destroyCreature(world: RAPIER.World, creature: SpawnedCreature):
   creature.struts.length = 0;
   creature.joints.length = 0;
   creature.muscles.length = 0;
+  if (creature.guideCarriages) creature.guideCarriages.length = 0;
 }

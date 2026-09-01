@@ -3,7 +3,6 @@ import {
   type BoxingDivisionId,
 } from '../boxing/divisions';
 import {
-  BOXOBOT_V2T_FITNESS,
   sparringOpponentLabel,
   sparringOpponentsForDivision,
 } from '../boxing/sparringOpponents';
@@ -282,9 +281,7 @@ export function CombatDock({
 
   const boxingHouse = sparringOpponentsForDivision(divisionId).map((item) => ({
     id: item.id,
-    label: `Level ${item.level} · ${sparringOpponentLabel(item.id, divisionId)}${
-      item.id === 'boxobot-v2t' ? ` · ${BOXOBOT_V2T_FITNESS.toFixed(0)}` : ''
-    }`,
+    label: `Level ${item.level} · ${sparringOpponentLabel(item.id, divisionId)}`,
   }));
   const joustHouse = joustSparringOpponentsForDivision(joustingDivisionId).map(
     (item) => ({

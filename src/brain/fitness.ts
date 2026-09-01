@@ -1,6 +1,6 @@
 import type { EnvTerrain } from '../env/types';
-import { sampleTerrainHeight } from '../env/terrainMath';
 import type { SpawnedCreature } from '../physics/spawn';
+import { sampleWorldSurface, type WorldSurfaceContext } from '../physics/worldSurface';
 import {
   DISTANCE_PER_LIFT,
   FALL_PENALTY,
@@ -16,7 +16,6 @@ import {
 import {
   avgJointX,
   footJointIndices,
-  maxHeadY,
   minJointClearance,
 } from './observations';
 
@@ -53,7 +52,7 @@ export function createFootLiftState(jointCount: number): FootLiftState {
  * Update planted flags; return how many new forward plant→clear lifts occurred this step.
  * Uses marked feet when present; otherwise all joints (C1.1).
  * Hysteresis: planted when clearance < PLANT_Y; clear when clearance > LIFT_Y.
- * Clearance is jointY − terrain surface (absolute Y on flat ground).
+ * Clearance is jointY − local supporting world surface (ground on flat maps).
  * A clear counts only if this contact's plant X advanced ≥ MIN_STEP_PROGRESS
  * since the last counted plant (or first baseline plant).
  */
@@ -61,6 +60,7 @@ export function updateFootLiftState(
   creature: SpawnedCreature,
   state: FootLiftState,
   terrain?: EnvTerrain | null,
+  surfaces?: WorldSurfaceContext['surfaces'],
 ): number {
   const joints = creature.joints;
   const indices = footJointIndices(creature);
@@ -68,7 +68,8 @@ export function updateFootLiftState(
   for (const i of indices) {
     const t = joints[i].body.translation();
     const x = t.x;
-    const clearance = t.y - sampleTerrainHeight(terrain, x);
+    const clearance =
+      t.y - sampleWorldSurface({ terrain, surfaces }, x, t.y).height;
     if (clearance < PLANT_Y) {
       if (!state.planted[i]) {
         state.planted[i] = true;
@@ -107,12 +108,23 @@ export function runLiftQuality(distance: number, footLifts: number): number {
  * Instant upright quality vs designed head height.
  * Returns 1 when no usable head mark (opt-in; unmarked models unchanged).
  */
-export function instantUprightQuality(creature: SpawnedCreature): number {
+export function instantUprightQuality(
+  creature: SpawnedCreature,
+  surfaceCtx?: WorldSurfaceContext,
+): number {
   const target = creature.designedHeadY;
   if (target < MIN_DESIGNED_HEAD_Y) return 1;
-  const headY = maxHeadY(creature);
-  if (headY === null) return 1;
-  return Math.min(1, Math.max(0, headY / target));
+  let headClearance: number | null = null;
+  for (const j of creature.joints) {
+    if (!j.isHead) continue;
+    const t = j.body.translation();
+    const clear = t.y - sampleWorldSurface(surfaceCtx, t.x, t.y).height;
+    headClearance = headClearance == null
+      ? clear
+      : Math.max(headClearance, clear);
+  }
+  if (headClearance === null) return 1;
+  return Math.min(1, Math.max(0, headClearance / target));
 }
 
 /** Map raw upright mean through a floor so brief dips do not wipe fitness. */
@@ -147,8 +159,9 @@ export function updateFallState(
   fallTime: number,
   dt: number,
   terrain?: EnvTerrain | null,
+  surfaces?: WorldSurfaceContext['surfaces'],
 ): { fallTime: number; fell: boolean } {
-  const clearance = minJointClearance(creature, terrain);
+  const clearance = minJointClearance(creature, terrain, surfaces);
   if (clearance < FALL_Y_THRESHOLD) {
     const next = fallTime + dt;
     return { fallTime: next, fell: next >= FALL_TIME_LIMIT };

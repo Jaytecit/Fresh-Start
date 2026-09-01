@@ -1,12 +1,20 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { formatPhaseClockHz } from '../brain/constants';
 import type { TaskId } from '../brain/types';
-import { PRESETS } from '../creature/presets';
-import { ULTI_GROOVE_BOT_II } from '../creature/ultiGrooveBotII';
 import { cloneDesign, type CreatureDesign } from '../creature/types';
 import type { BestEverEntry } from '../library/bestEver';
 import { bodyFingerprint } from '../library/bestEver';
 import type { CreaturePackage } from '../library/creaturePackages';
 import { packageSkillOverride } from '../library/creaturePackages';
+import {
+  goalTitleForTask,
+  inferSavedModelKind,
+} from '../library/fileVocabulary';
+import {
+  bodyFpFromModel,
+  designCandidatePool,
+  resolveDesignForModel,
+} from '../library/resolveModelDesign';
 import type { SavedModel } from '../library/savedModels';
 import {
   FLYING_SUBCATEGORIES,
@@ -28,20 +36,7 @@ import { ModelsHub } from './ModelsHub';
 import { PublicCreationsHub } from './PublicCreationsHub';
 import { WorkspaceStatus, type BrainStatus } from './WorkspaceStatus';
 
-/** Preset-like bodies that are not in PRESETS[] (shown once under Presets). */
-const EXTRA_PRESETS: CreatureDesign[] = [ULTI_GROOVE_BOT_II];
-
-export type CreaturesBrowseKey =
-  | 'current'
-  | `preset:${string}`
-  | `pkg:${string}`;
-
-function findPresetByName(name: string): CreatureDesign | undefined {
-  return (
-    PRESETS.find((p) => p.name === name) ??
-    EXTRA_PRESETS.find((p) => p.name === name)
-  );
-}
+export type CreaturesBrowseKey = 'current' | `pkg:${string}`;
 
 interface Props {
   currentDesign: CreatureDesign;
@@ -59,7 +54,6 @@ interface Props {
   onLoadDanceFreestyle?: (m: SavedModel) => void;
   /** C7 — open a public gallery share into the workspace. */
   onOpenPublicShare?: (id: string) => void;
-  presetSkillOverrides?: Record<string, SkillPlacement>;
   currentSkillOverride?: SkillPlacement | null;
   onSetSkillPlacement?: (
     key: CreaturesBrowseKey,
@@ -83,11 +77,6 @@ function resolveBrowseDesign(
       kind: 'Workspace',
     };
   }
-  if (key.startsWith('preset:')) {
-    const preset = findPresetByName(key.slice('preset:'.length));
-    if (!preset) return null;
-    return { design: preset, label: preset.name, kind: 'Preset' };
-  }
   if (key.startsWith('pkg:')) {
     const pkg = packages.find((p) => p.id === key.slice('pkg:'.length));
     if (!pkg) return null;
@@ -107,7 +96,7 @@ function resolveBrowseDesign(
 type LibraryEntry = {
   key: CreaturesBrowseKey;
   label: string;
-  kind: 'preset' | 'library';
+  kind: 'library';
   design: CreatureDesign;
   override: SkillPlacement | null;
 };
@@ -153,7 +142,6 @@ export function CreaturesPanel({
   onDeleteModel,
   onLoadDanceFreestyle,
   onOpenPublicShare,
-  presetSkillOverrides = {},
   currentSkillOverride = null,
   onSetSkillPlacement,
   workspaceBodyName,
@@ -162,6 +150,45 @@ export function CreaturesPanel({
   onBackToSandbox,
 }: Props) {
   const [browseKey, setBrowseKey] = useState<CreaturesBrowseKey>('current');
+  const [browseBrainId, setBrowseBrainId] = useState<string | null>(null);
+  const showBrains = isFeatureEnabled('savedModels');
+
+  const savedBrains = useMemo(
+    () =>
+      showBrains
+        ? savedModels.filter((m) => inferSavedModelKind(m) === 'brain')
+        : [],
+    [savedModels, showBrains],
+  );
+
+  useEffect(() => {
+    if (!showBrains) {
+      setBrowseBrainId(null);
+      return;
+    }
+    if (browseBrainId && savedBrains.some((m) => m.id === browseBrainId)) {
+      return;
+    }
+    setBrowseBrainId(savedBrains[0]?.id ?? null);
+  }, [browseBrainId, savedBrains, showBrains]);
+
+  const selectedBrain =
+    browseBrainId != null
+      ? (savedBrains.find((m) => m.id === browseBrainId) ?? null)
+      : null;
+
+  const brainPreviewDesign = useMemo(() => {
+    if (!selectedBrain) return null;
+    const embedded =
+      selectedBrain.task === 'boxing'
+        ? selectedBrain.boxingDesign
+        : selectedBrain.task === 'jousting'
+          ? selectedBrain.joustingDesign
+          : null;
+    if (embedded) return embedded;
+    const pool = designCandidatePool(packages, [], currentDesign);
+    return resolveDesignForModel(selectedBrain, pool);
+  }, [selectedBrain, packages, currentDesign]);
 
   const resolved = useMemo(
     () => resolveBrowseDesign(browseKey, currentDesign, packages),
@@ -201,36 +228,24 @@ export function CreaturesPanel({
   const categorize = isFeatureEnabled('librarySkillCategories');
 
   const libraryEntries = useMemo<LibraryEntry[]>(() => {
-    const presets: LibraryEntry[] = [...PRESETS, ...EXTRA_PRESETS].map(
-      (p) => ({
-        key: `preset:${p.name}` as const,
-        label: p.name,
-        kind: 'preset' as const,
-        design: p,
-        override: presetSkillOverrides[p.name] ?? null,
-      }),
-    );
-    const saved: LibraryEntry[] = isFeatureEnabled('creaturePackages')
-      ? packages.map((pkg) => ({
-          key: `pkg:${pkg.id}` as const,
-          label: pkg.displayName,
-          kind: 'library' as const,
-          design: pkg.design,
-          override: packageSkillOverride(pkg),
-        }))
-      : [];
-    return [...presets, ...saved];
-  }, [packages, presetSkillOverrides]);
+    if (!isFeatureEnabled('creaturePackages')) return [];
+    return packages.map((pkg) => ({
+      key: `pkg:${pkg.id}` as const,
+      label: pkg.displayName,
+      kind: 'library' as const,
+      design: pkg.design,
+      override: packageSkillOverride(pkg),
+    }));
+  }, [packages]);
 
   const groups = useMemo(
     () => groupedEntries(libraryEntries),
     [libraryEntries],
   );
 
-  const selectedOverride = browseKey === 'current'
-    ? currentSkillOverride
-    : browseKey.startsWith('preset:')
-      ? presetSkillOverrides[browseKey.slice('preset:'.length)] ?? null
+  const selectedOverride =
+    browseKey === 'current'
+      ? currentSkillOverride
       : selectedPkg
         ? packageSkillOverride(selectedPkg)
         : null;
@@ -248,8 +263,8 @@ export function CreaturesPanel({
           <p className="creatures-room-eyebrow">Solemn Sandbox</p>
           <h1>Library</h1>
           <p className="creatures-room-lede">
-            Three shelves: Bodies, Trained, and Public creations. Use a body or
-            a trained creature; save from the Build and Train docks.
+            Bodies, Brains, Trained, and Public creations. Use a body, brain, or
+            trained creature; save from the Build and Train docks.
           </p>
         </div>
         <div className="creatures-room-chrome">
@@ -265,7 +280,13 @@ export function CreaturesPanel({
         </div>
       </header>
 
-      <div className="creatures-room-body">
+      <div
+        className={
+          showBrains
+            ? 'creatures-room-body creatures-room-body--with-brains'
+            : 'creatures-room-body'
+        }
+      >
         <aside className="creatures-picker">
           <h2>Bodies</h2>
           <div className="button-col creatures-picker-list">
@@ -345,50 +366,52 @@ export function CreaturesPanel({
             </div>
           ) : (
             <>
-              <h3 className="subhead">Presets</h3>
-              <div className="button-col creatures-picker-list">
-                {[...PRESETS, ...EXTRA_PRESETS].map((p) => {
-                  const key = `preset:${p.name}` as const;
-                  return (
-                    <button
-                      key={p.name}
-                      type="button"
-                      className={browseKey === key ? 'active' : ''}
-                      onClick={() => pick(key)}
-                    >
-                      {p.name}
-                    </button>
-                  );
-                })}
-              </div>
-
-              {isFeatureEnabled('creaturePackages') && (
-                <>
-                  <h3 className="subhead">Saved</h3>
-                  {packages.length === 0 ? (
-                    <p className="hint muted">No saved bodies yet.</p>
-                  ) : (
-                    <div className="button-col creatures-picker-list">
-                      {packages.map((pkg) => {
-                        const key = `pkg:${pkg.id}` as const;
-                        return (
-                          <button
-                            key={pkg.id}
-                            type="button"
-                            className={browseKey === key ? 'active' : ''}
-                            onClick={() => pick(key)}
-                          >
-                            {pkg.displayName}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </>
+              <h3 className="subhead">Saved</h3>
+              {!isFeatureEnabled('creaturePackages') || packages.length === 0 ? (
+                <p className="hint muted">No saved bodies yet.</p>
+              ) : (
+                <div className="button-col creatures-picker-list">
+                  {packages.map((pkg) => {
+                    const key = `pkg:${pkg.id}` as const;
+                    return (
+                      <button
+                        key={pkg.id}
+                        type="button"
+                        className={browseKey === key ? 'active' : ''}
+                        onClick={() => pick(key)}
+                      >
+                        {pkg.displayName}
+                      </button>
+                    );
+                  })}
+                </div>
               )}
             </>
           )}
         </aside>
+
+        {showBrains && (
+          <aside className="creatures-picker">
+            <h2>Brains</h2>
+            {savedBrains.length === 0 ? (
+              <p className="hint muted">No saved brains yet.</p>
+            ) : (
+              <div className="button-col creatures-picker-list">
+                {savedBrains.map((brain) => (
+                  <button
+                    key={brain.id}
+                    type="button"
+                    className={browseBrainId === brain.id ? 'active' : ''}
+                    onClick={() => setBrowseBrainId(brain.id)}
+                    title={`${goalTitleForTask(brain.task)} · fit ${brain.fitness.toFixed(2)}`}
+                  >
+                    {brain.name}
+                  </button>
+                ))}
+              </div>
+            )}
+          </aside>
+        )}
 
         <section className="creatures-detail">
           <h2>
@@ -496,6 +519,111 @@ export function CreaturesPanel({
             </div>
           )}
         </section>
+
+        {showBrains && (
+          <section className="creatures-detail creatures-detail--brain">
+            <h2>
+              {selectedBrain?.name ?? 'Brain'}
+              <span className="hint muted"> · Saved brain</span>
+            </h2>
+            {!selectedBrain ? (
+              <p className="hint muted">No brain to inspect.</p>
+            ) : (
+              <>
+                {brainPreviewDesign && brainPreviewDesign.joints.length > 0 ? (
+                  <CreatureDesignPreview
+                    design={brainPreviewDesign}
+                    width={420}
+                    height={260}
+                  />
+                ) : (
+                  <p className="hint muted">
+                    Body preview unavailable — bind by fingerprint when you use
+                    this brain.
+                  </p>
+                )}
+                <div className="button-row wrap" style={{ marginTop: '0.55rem' }}>
+                  <button
+                    type="button"
+                    disabled={evolving}
+                    onClick={() =>
+                      selectedBrain.task === 'dance' && onLoadDanceFreestyle
+                        ? onLoadDanceFreestyle(selectedBrain)
+                        : onContinueModel(selectedBrain)
+                    }
+                    title={
+                      selectedBrain.task === 'dance'
+                        ? 'Load into Disco freestyle'
+                        : 'Load brain (and matching body when found)'
+                    }
+                  >
+                    Use brain
+                  </button>
+                  <button
+                    type="button"
+                    className="library-rename"
+                    title={`Rename "${selectedBrain.name}"`}
+                    onClick={() => {
+                      const next = window.prompt(
+                        'Rename this brain',
+                        selectedBrain.name,
+                      );
+                      if (next == null) return;
+                      const trimmed = next.trim();
+                      if (!trimmed || trimmed === selectedBrain.name) return;
+                      onRenameModel(selectedBrain.id, trimmed);
+                    }}
+                  >
+                    Rename
+                  </button>
+                  <button
+                    type="button"
+                    className="danger-ghost"
+                    onClick={() => {
+                      const ok = window.confirm(
+                        `Delete saved brain "${selectedBrain.name}"?`,
+                      );
+                      if (!ok) return;
+                      onDeleteModel(selectedBrain.id);
+                    }}
+                  >
+                    Delete
+                  </button>
+                </div>
+                <ul className="stats" style={{ marginTop: '0.65rem' }}>
+                  <li>Goal: {goalTitleForTask(selectedBrain.task)}</li>
+                  <li>Fitness: {selectedBrain.fitness.toFixed(3)}</li>
+                  <li>
+                    Body:{' '}
+                    {selectedBrain.designName?.trim() || 'Unknown'}
+                    {selectedFp &&
+                    bodyFpFromModel(selectedBrain) === selectedFp ? (
+                      <span className="hint muted"> · matches selection</span>
+                    ) : null}
+                  </li>
+                  <li>
+                    Network: {selectedBrain.shape.inputCount}→
+                    {selectedBrain.shape.hiddenCount}→
+                    {selectedBrain.shape.outputCount}
+                    <span className="hint muted">
+                      {' '}
+                      · {selectedBrain.shape.weightCount} weights
+                    </span>
+                  </li>
+                  {selectedBrain.phaseClockHz != null && (
+                    <li>
+                      Rhythm: {formatPhaseClockHz(selectedBrain.phaseClockHz)}
+                    </li>
+                  )}
+                  <li>
+                    Saved:{' '}
+                    {new Date(selectedBrain.savedAt).toLocaleString()}
+                  </li>
+                </ul>
+              </>
+            )}
+          </section>
+        )}
 
         {(isFeatureEnabled('savedModels') ||
           (isFeatureEnabled('publicCreationsLibrary') &&

@@ -14,7 +14,7 @@ import {
   SIMPLE_GLIDER,
   SIMPLE_HOPPER,
 } from '../src/creature/presets.ts';
-import { cloneDesign, type CreatureDesign } from '../src/creature/types.ts';
+import { cloneDesign, jointIsFreeWheel, jointIsMotorWheel, type CreatureDesign } from '../src/creature/types.ts';
 import { countWings, wingPairOk } from '../src/editor/aeroValidation.ts';
 import {
   bandsToActuators,
@@ -117,12 +117,16 @@ import {
   GOAL_CATALOG,
   goalsForZone,
 } from '../src/goals/catalog.ts';
+import { freeWheelDenialForGoal } from '../src/goals/bodyFit.ts';
 import { SKILLS, SKILL_ORDER } from '../src/skills/skills.ts';
 import {
   aeroPresenceScale,
   emptyMetrics,
   scoreTaskPerformance,
+  updateJumpFlightTrackers,
 } from '../src/brain/taskScore.ts';
+import { buildObservations } from '../src/brain/observations.ts';
+import { updateFallState } from '../src/brain/fitness.ts';
 import {
   emptyScoreRegionAccum,
   shouldEndEpisodeOnLanding,
@@ -686,6 +690,120 @@ async function assertRampGrip(): Promise<void> {
     Math.abs(obstacleDefaultBack - groundDefaultBack) < 1e-6,
     `default ground/obstacle anti-scoot mismatch (ground=${groundDefaultBack.toFixed(3)} obstacle=${obstacleDefaultBack.toFixed(3)})`,
   );
+
+  // The brain must interpret an obstacle top as support, not as flight above
+  // an infinitely distant ground plane.
+  const obstacleObs = buildObservations(obstacleFoot, undefined, {
+    world,
+    surfaces: flatHandle.visuals,
+  });
+  assert(
+    obstacleObs[6]! > 0.9,
+    `obstacle-supported foot should report contact (obs=${obstacleObs[6]})`,
+  );
+  assert(
+    obstacleObs[7]! < 1,
+    `obstacle-relative foot clearance should stay local (obs=${obstacleObs[7]})`,
+  );
+  const groundObs = buildObservations(groundFoot, undefined, {
+    world,
+    surfaces: flatHandle.visuals,
+  });
+  assert(
+    Math.abs(obstacleObs[0]! - groundObs[0]!) < 0.05,
+    `body height must be support-relative (ground=${groundObs[0]} obstacle=${obstacleObs[0]})`,
+  );
+  const supportedTrack = updateJumpFlightTrackers(
+    obstacleFoot,
+    FIXED_DT,
+    0,
+    0,
+    0,
+    0.55,
+    0,
+    0,
+    null,
+    { world, surfaces: flatHandle.visuals },
+  );
+  assert(
+    supportedTrack.airTime === 0,
+    `standing on an obstacle must not score airtime (${supportedTrack.airTime})`,
+  );
+  // Put the probe's center below the local fall threshold. The important
+  // regression is that this is measured from the box top (y=5), not world y=0.
+  obstacleFoot.joints[0]!.body.setTranslation({ x: 50, y: 5.05 }, true);
+  let obstacleFallTime = 0;
+  let obstacleFell = false;
+  for (let i = 0; i < 120 && !obstacleFell; i++) {
+    const fall = updateFallState(
+      obstacleFoot,
+      obstacleFallTime,
+      FIXED_DT,
+      undefined,
+      flatHandle.visuals,
+    );
+    obstacleFallTime = fall.fallTime;
+    obstacleFell = fall.fell;
+  }
+  assert(
+    obstacleFell,
+    'a collapsed body on an elevated object must still trigger fall/next-batch logic',
+  );
+
+  // A riser/wall collision is not a planted foot. Historically the generic
+  // contact check applied stance braking here and pinned models to objects.
+  const sideBody = world.createRigidBody(
+    RAPIER.RigidBodyDesc.dynamic()
+      .setTranslation(50 - 5 - JOINT_RADIUS + 0.01, 2.5)
+      .setGravityScale(0),
+  );
+  const sideCol = world.createCollider(
+    RAPIER.ColliderDesc.ball(JOINT_RADIUS).setMass(1),
+    sideBody,
+  );
+  sideCol.setCollisionGroups(jointGroups);
+  sideCol.setSolverGroups(jointGroups);
+  sideBody.setLinvel({ x: 0.2, y: 0 }, true);
+  for (let i = 0; i < 5; i++) world.step();
+  const sideCreature = {
+    joints: [{
+      id: 99,
+      body: sideBody,
+      radius: JOINT_RADIUS,
+      isFoot: true as boolean | undefined,
+      isHead: undefined,
+      isWheel: undefined,
+      motorStrength: undefined,
+    }],
+    bones: [] as [],
+    muscles: [] as [],
+    impulseJoints: [] as [],
+    guideCarriages: [] as [],
+    struts: [] as [],
+    designedHeadY: 0,
+  };
+  sideBody.setLinvel({ x: vxBack, y: 0 }, true);
+  applyPlantSlideBrake(sideCreature, null, world, flatHandle, ANTI_SCOOT_MAX);
+  assert(
+    Math.abs(sideBody.linvel().x - vxBack) < 1e-6,
+    `side contact must not engage plant brake (vx=${sideBody.linvel().x})`,
+  );
+  world.removeRigidBody(sideBody);
+
+  const unmarkedHull = spawnCreature(world, {
+    name: 'UnmarkedHull',
+    joints: [{ id: 1, x: -9, y: JOINT_RADIUS + 0.02 }],
+    bones: [],
+    muscles: [],
+  });
+  for (let i = 0; i < 45; i++) world.step();
+  unmarkedHull.joints[0]!.body.setLinvel({ x: vxBack, y: 0 }, true);
+  applyPlantSlideBrake(unmarkedHull, null, world, null, ANTI_SCOOT_MAX);
+  assert(
+    Math.abs(unmarkedHull.joints[0]!.body.linvel().x - vxBack) < 1e-6,
+    'Anti-Scoot must not guess that an unmarked hull/chassis joint is a foot',
+  );
+  destroyCreature(world, unmarkedHull);
   assert(
     Math.abs(groundDefaultBack) > Math.abs(groundBack),
     `default anti-scoot should brake less than max (default=${groundDefaultBack.toFixed(3)} max=${groundBack.toFixed(3)})`,
@@ -1151,6 +1269,90 @@ async function assertMotorTorqueMoves(): Promise<void> {
   console.log('motor torque OK (wheels as brain actuators)');
 }
 
+async function assertFreeWheelsRollWithoutTorqueChannels(): Promise<void> {
+  assert(featureFlags.freeWheels, 'freeWheels flag should be on');
+
+  const cart = cloneDesign(MOTOR_CART);
+  cart.name = 'Free Wheel Cart';
+  cart.joints = cart.joints.map((j) =>
+    j.isWheel
+      ? { ...j, wheelDrive: 'free' as const, motorStrength: undefined }
+      : j,
+  );
+  assert(
+    cart.joints.filter((j) => jointIsFreeWheel(j)).length === 2,
+    'cart has 2 free wheels',
+  );
+  assert(
+    cart.joints.filter((j) => jointIsMotorWheel(j)).length === 0,
+    'no motor wheels on free cart',
+  );
+  assert(
+    countWheelActuators(cart.joints) === 0,
+    'free wheels are not brain actuators',
+  );
+  assert(
+    freeWheelDenialForGoal(cart, 'run') != null,
+    'run forbids free wheels',
+  );
+  assert(
+    freeWheelDenialForGoal(cart, 'roll') == null,
+    'roll allows free wheels',
+  );
+  assert(
+    freeWheelDenialForGoal(cart, 'jump') == null,
+    'jump allows free wheels',
+  );
+
+  // Free wheels-only: no actuators, so manual drive cannot motor them forward.
+  const wheelsOnly = cloneDesign(cart);
+  wheelsOnly.muscles = [];
+  assert(
+    countDesignActuatorChannels(wheelsOnly, true) === 0,
+    'free wheels-only has zero actuators',
+  );
+  const torqueProbe = new Simulation();
+  await torqueProbe.init();
+  torqueProbe.setTask('roll');
+  torqueProbe.loadDesign(wheelsOnly);
+  torqueProbe.driveMode = 'manual';
+  torqueProbe.setAllManual(1);
+  const t0 =
+    torqueProbe.creature!.joints.reduce((s, j) => s + j.body.translation().x, 0) /
+    torqueProbe.creature!.joints.length;
+  for (let i = 0; i < 120; i++) torqueProbe.step(FIXED_DT);
+  const t1 =
+    torqueProbe.creature!.joints.reduce((s, j) => s + j.body.translation().x, 0) /
+    torqueProbe.creature!.joints.length;
+  assert(
+    Math.abs(t1 - t0) < 0.5,
+    `free wheels-only must not motor-drive (Δx=${t1 - t0})`,
+  );
+
+  // Coasting: impart +X velocity; friction rollers should keep rolling forward.
+  const coast = new Simulation();
+  await coast.init();
+  coast.setTask('roll');
+  coast.loadDesign(wheelsOnly);
+  coast.driveMode = 'idle';
+  for (const j of coast.creature!.joints) {
+    j.body.setLinvel({ x: 4, y: 0 }, true);
+  }
+  const c0 =
+    coast.creature!.joints.reduce((s, j) => s + j.body.translation().x, 0) /
+    coast.creature!.joints.length;
+  for (let i = 0; i < 180; i++) coast.step(FIXED_DT);
+  const c1 =
+    coast.creature!.joints.reduce((s, j) => s + j.body.translation().x, 0) /
+    coast.creature!.joints.length;
+  console.log(`free-wheel coast Δx=${(c1 - c0).toFixed(3)}`);
+  assert(
+    c1 > c0 + 1,
+    `free-wheel cart should coast on friction (Δx=${c1 - c0})`,
+  );
+  console.log('free wheels OK (friction rollers, Roll goal)');
+}
+
 async function assertWheelRadiusIsPhysical(): Promise<void> {
   async function restWheelY(radius: number): Promise<{
     authored: number;
@@ -1430,11 +1632,12 @@ function assertCatalogAndZones(): void {
   assert(SKILLS.disco.shortLabel === 'Disco', 'disco skill present');
   assert(SKILLS.boxing.defaultTask === 'boxing', 'boxing skill present');
   assert(SKILLS.jousting.defaultTask === 'jousting', 'jousting skill present');
-  assert(BUNDLED_MODELS.length >= 3, 'bundled models present');
+  assert(BUNDLED_MODELS.length === 0, 'no bundled models ship with the product');
   assert(GOAL_CATALOG.length >= 6, 'goal catalog has task families');
   assert(goalsForZone('walking').some((g) => g.id === 'run'), 'walking lists run');
   assert(goalsForZone('walking').some((g) => g.id === 'rough'), 'walking lists rough');
-  assert(goalsForZone('walking').length >= 5, 'walking ≥5 goals');
+  assert(goalsForZone('walking').some((g) => g.id === 'roll'), 'walking lists roll');
+  assert(goalsForZone('walking').length >= 6, 'walking ≥6 goals');
   assert(goalsForZone('jumping').length >= 5, 'jumping ≥5 goals');
   assert(goalsForZone('flying').length >= 5, 'flying ≥5 goals');
   assert(goalsForZone('motor').length >= 5, 'motor ≥5 goals');
@@ -1641,12 +1844,30 @@ function assertEnvironmentPackages(): void {
       h: 2,
       rate: SCORE_REGION_DEFAULT_REWARD_RATE,
     },
+    {
+      id: 'r3',
+      kind: 'hazard',
+      x: 8,
+      y: 1,
+      w: 2,
+      h: 2,
+      rate: 5,
+    },
+    {
+      id: 'r4',
+      kind: 'bonus',
+      x: 11,
+      y: 1,
+      w: 2,
+      h: 2,
+      rate: 0.5,
+    },
   ];
   const withRegions = exportEnvironmentJson(env);
   const roundRegions = importEnvironmentJson(withRegions);
   assert(roundRegions.ok, 'env with regions import ok');
   assert(
-    roundRegions.ok && (roundRegions.value.regions?.length ?? 0) === 2,
+    roundRegions.ok && (roundRegions.value.regions?.length ?? 0) === 4,
     'regions round-trip',
   );
   assert(
@@ -1736,6 +1957,42 @@ async function assertScoreRegions(): Promise<void> {
     withReward.regionReward <= rewardRegion.rate + 1e-9,
     'reward must not accumulate with time-in-zone',
   );
+
+  // Continuous bonuses and one-shot hazards provide dense positive shaping and
+  // discrete negative events without overloading the legacy region meanings.
+  {
+    const sim = new Simulation();
+    await sim.init();
+    sim.setEnvironment(flatGroundEnv('Extended Region Accum'));
+    sim.loadDesign(cloneDesign(SIMPLE_HOPPER));
+    for (let i = 0; i < 30; i++) sim.step(FIXED_DT);
+    const creature = sim.creature!;
+    const bonus: EnvScoreRegion = {
+      id: 'bonus',
+      kind: 'bonus',
+      x: 0,
+      y: 1,
+      w: 20,
+      h: 6,
+      rate: 2,
+    };
+    const hazard: EnvScoreRegion = {
+      id: 'hazard',
+      kind: 'hazard',
+      x: 0,
+      y: 1,
+      w: 20,
+      h: 6,
+      rate: 5,
+    };
+    let accum = emptyScoreRegionAccum();
+    accum = updateScoreRegionAccum(creature, [bonus, hazard], 0.25, accum, 0);
+    assert(Math.abs(accum.reward - 0.5) < 1e-6, 'bonus accrues per second');
+    assert(Math.abs(accum.penalty - 5) < 1e-6, 'hazard subtracts once');
+    accum = updateScoreRegionAccum(creature, [bonus, hazard], 0.25, accum, 0);
+    assert(Math.abs(accum.reward - 1) < 1e-6, 'bonus keeps accruing');
+    assert(Math.abs(accum.penalty - 5) < 1e-6, 'hazard does not repeat');
+  }
 
   const landingRegion: EnvScoreRegion = {
     id: 'land',
@@ -2495,6 +2752,7 @@ async function main(): Promise<void> {
   await assertJumpTaskScores();
   await assertRoughTaskScores();
   await assertMotorTorqueMoves();
+  await assertFreeWheelsRollWithoutTorqueChannels();
   await assertWheelRadiusIsPhysical();
   await assertAeroSlowsFall();
   assertWingPairValidation();

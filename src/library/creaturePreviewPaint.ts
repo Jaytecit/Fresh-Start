@@ -82,9 +82,11 @@ export function paintCreaturePreview(
   }
 
   for (const j of design.joints) {
+    const cx = mapX(j.x);
+    const cy = mapY(j.y);
     const r = j.isWheel ? 5.5 : j.isFoot ? 5 : 4;
     ctx.beginPath();
-    ctx.arc(mapX(j.x), mapY(j.y), r, 0, Math.PI * 2);
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
     if (j.isLance) ctx.fillStyle = 'rgba(196, 163, 90, 0.95)';
     else if (j.isGlove) ctx.fillStyle = 'rgba(211, 95, 85, 0.95)';
     else if (j.isHitTarget) ctx.fillStyle = 'rgba(224, 184, 90, 0.95)';
@@ -93,6 +95,21 @@ export function paintCreaturePreview(
     else if (j.isWheel) ctx.fillStyle = 'rgba(210, 160, 80, 0.95)';
     else ctx.fillStyle = 'rgba(210, 220, 235, 0.95)';
     ctx.fill();
+    if (j.isWheel) {
+      ctx.strokeStyle = 'rgba(42, 51, 64, 0.9)';
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      ctx.moveTo(cx - r * 0.7, cy);
+      ctx.lineTo(cx + r * 0.7, cy);
+      ctx.moveTo(cx, cy - r * 0.7);
+      ctx.lineTo(cx, cy + r * 0.7);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(212, 160, 74, 0.95)';
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(cx + r * 0.7, cy);
+      ctx.stroke();
+    }
   }
 }
 
@@ -156,8 +173,20 @@ export function paintCreatureWorldGhost(
     const r = Math.max(2.5, (j.isWheel || j.isFoot ? 4.5 : 3.5) * zoom);
     ctx.beginPath();
     ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(200, 220, 240, 0.95)';
+    ctx.fillStyle = j.isWheel
+      ? 'rgba(210, 160, 80, 0.95)'
+      : 'rgba(200, 220, 240, 0.95)';
     ctx.fill();
+    if (j.isWheel) {
+      ctx.strokeStyle = 'rgba(42, 51, 64, 0.85)';
+      ctx.lineWidth = Math.max(1, 1.2 * zoom);
+      ctx.beginPath();
+      ctx.moveTo(p.x - r * 0.7, p.y);
+      ctx.lineTo(p.x + r * 0.7, p.y);
+      ctx.moveTo(p.x, p.y - r * 0.7);
+      ctx.lineTo(p.x, p.y + r * 0.7);
+      ctx.stroke();
+    }
   }
 
   let minX = Infinity;

@@ -241,6 +241,10 @@ body,
   min-width: 0;
 }
 
+.context-strip-goals-tight {
+  flex: 0 1 auto;
+}
+
 .context-strip-goals .goal-picker-compact {
   flex: 1;
   min-width: 0;
@@ -248,6 +252,36 @@ body,
 
 .context-strip-disco-hint {
   margin: 0;
+}
+
+.context-strip-status {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.context-strip-status-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem;
+  min-width: 0;
+}
+
+.context-strip-status-pill {
+  display: inline-block;
+  padding: 0.18rem 0.45rem;
+  border: 1px solid var(--panel-border);
+  border-radius: 3px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--muted);
+  background: transparent;
+  white-space: nowrap;
+  cursor: help;
 }
 
 .context-strip-pickers {
@@ -390,6 +424,15 @@ body,
   align-items: start;
 }
 
+.creatures-room-body--with-brains {
+  grid-template-columns:
+    minmax(10rem, 13rem)
+    minmax(10rem, 13rem)
+    minmax(0, 1.15fr)
+    minmax(0, 1.15fr)
+    minmax(13rem, 18rem);
+}
+
 .creatures-picker {
   min-width: 0;
   padding: 0.65rem 0.75rem;
@@ -508,9 +551,31 @@ body,
   margin-top: 0;
 }
 
+@media (max-width: 1400px) {
+  .creatures-room-body--with-brains {
+    grid-template-columns:
+      minmax(10rem, 12rem)
+      minmax(10rem, 12rem)
+      minmax(0, 1fr)
+      minmax(0, 1fr);
+  }
+
+  .creatures-room-body--with-brains .creatures-shelves {
+    grid-column: 1 / -1;
+  }
+}
+
 @media (max-width: 1100px) {
   .creatures-room-body {
     grid-template-columns: minmax(11rem, 14rem) minmax(0, 1fr);
+  }
+
+  .creatures-room-body--with-brains {
+    grid-template-columns: minmax(11rem, 14rem) minmax(11rem, 14rem) minmax(0, 1fr);
+  }
+
+  .creatures-room-body--with-brains .creatures-detail--brain {
+    grid-column: 1 / -1;
   }
 
   .creatures-shelves,
@@ -524,8 +589,13 @@ body,
     padding: 1rem 0.85rem 1.5rem;
   }
 
-  .creatures-room-body {
+  .creatures-room-body,
+  .creatures-room-body--with-brains {
     grid-template-columns: 1fr;
+  }
+
+  .creatures-room-body--with-brains .creatures-detail--brain {
+    grid-column: auto;
   }
 
   .creatures-picker-list {
@@ -569,10 +639,7 @@ body,
 }
 
 .bottom-dock {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
+  position: relative;
   z-index: 4;
   max-height: 48%;
   display: flex;
@@ -1476,6 +1543,20 @@ button:disabled {
   flex: 1;
   min-width: 0;
   position: relative;
+}
+
+.sandbox-shell .viewport {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.viewport-stage {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .viewport-canvas {
@@ -3107,4 +3188,3 @@ a.button-link:hover {
   font-size: 0.9rem;
   line-height: 1.35;
 }
-

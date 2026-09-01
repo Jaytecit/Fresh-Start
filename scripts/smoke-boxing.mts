@@ -35,6 +35,7 @@ import {
   BOXING_ENGAGE_MIN,
   boxingEngageBand,
   boxingRangeQuality,
+  boxingTrainSpawnX,
   computeBoxingTrainingFitness,
   createBoxingBehaviorMetrics,
   DEFAULT_BOXING_PRIORITIES,
@@ -42,10 +43,10 @@ import {
 } from '../src/boxing/rewards.ts';
 import { sparringDesignForDivision } from '../src/brain/boxingTraining.ts';
 import {
-  BOXOBOT_V2,
-  BOXOBOT_V2T_NAME,
   normalizeSparringOpponentId,
   resolveSparringOpponent,
+  ROCKY_BALBOBOT,
+  ROCKY_BALBOBOT_NAME,
 } from '../src/boxing/sparringOpponents.ts';
 import {
   BOXING_OBS_COUNT,
@@ -136,30 +137,37 @@ function assertDivisions(): void {
   ok(BOXING_DIVISIONS.every((division) => division.ruleVersion === 1), 'v1 rules');
 
   ok(
-    boxingEligibility(BOXOBOT_V2, 'upright').eligible,
-    'BoxoBot V2 upright eligible',
+    boxingEligibility(ROCKY_BALBOBOT, 'upright').eligible,
+    'Rocky Balbobot upright eligible',
   );
   ok(
-    boxingEligibility(BOXOBOT_V2, 'open-frame').eligible,
-    'BoxoBot V2 open-frame eligible',
+    boxingEligibility(ROCKY_BALBOBOT, 'open-frame').eligible,
+    'Rocky Balbobot open-frame eligible',
   );
   const dummy = resolveSparringOpponent('upright', 'dummy', 1);
   assert.equal(dummy.design.name, BOXOBOT.name);
   assert.equal(dummy.trained, false);
-  const v2t = resolveSparringOpponent('upright', 'boxobot-v2t', 1);
-  assert.equal(v2t.name, BOXOBOT_V2T_NAME);
-  assert.equal(v2t.trained, true);
-  assert.equal(v2t.design.name, BOXOBOT_V2.name);
-  const expectedV2T = shapeForBoxingDesign(v2t.design);
-  assert.equal(v2t.weights.length, expectedV2T.weightCount);
-  assert.equal(v2t.shape.inputCount, expectedV2T.inputCount);
-  assert.equal(v2t.shape.outputCount, expectedV2T.outputCount);
+  const groundedDummy = resolveSparringOpponent('grounded', 'dummy', 1);
+  assert.equal(groundedDummy.design.name, GROUNDED_FIGHTER.name);
+
+  const rocky = resolveSparringOpponent('upright', 'rocky-balbobot', 1);
+  assert.equal(rocky.name, ROCKY_BALBOBOT_NAME);
+  assert.equal(rocky.trained, true);
+  assert.equal(rocky.design.name, ROCKY_BALBOBOT.name);
+  const expectedRocky = shapeForBoxingDesign(rocky.design);
+  assert.equal(rocky.weights.length, expectedRocky.weightCount);
+  assert.equal(rocky.shape.inputCount, expectedRocky.inputCount);
+  assert.equal(rocky.shape.outputCount, expectedRocky.outputCount);
   assert.equal(
-    normalizeSparringOpponentId('grounded', 'boxobot-v2t'),
+    normalizeSparringOpponentId('grounded', 'rocky-balbobot'),
     'dummy',
-    'V2T is not a grounded sparring option',
+    'Rocky Balbobot is not a grounded sparring option',
   );
-  const groundedFallback = resolveSparringOpponent('grounded', 'boxobot-v2t', 1);
+  const groundedFallback = resolveSparringOpponent(
+    'grounded',
+    'rocky-balbobot',
+    1,
+  );
   assert.equal(groundedFallback.id, 'dummy');
   assert.equal(groundedFallback.design.name, GROUNDED_FIGHTER.name);
 
@@ -436,6 +444,9 @@ function fixtureResult(opts: {
   behavior.fighters[0].engagementSteps = opts.engagementSteps;
   behavior.fighters[0].farSteps = opts.farSteps;
   behavior.fighters[0].clinchSteps = opts.clinchSteps;
+  // Proxy continuous range when fixtures only set buckets (1 in-band, ~0 far).
+  behavior.fighters[0].rangeQualitySum =
+    opts.engagementSteps * 1 + opts.clinchSteps * 0.35 + opts.farSteps * 0.05;
   behavior.fighters[0].maxAttemptIdleSeconds = opts.maxIdle;
   const own = emptyFighterScore();
   own.points = opts.ownPoints;
@@ -464,6 +475,12 @@ function assertRewardShaping(): void {
   assert.equal(boxingRangeQuality(3), 1, 'mid-range engagement quality');
   assert.ok(boxingRangeQuality(9) < 0.5, 'far camp quality drops');
   assert.ok(boxingRangeQuality(0.2) < 0.5, 'clinch quality drops');
+  const trainHalf = boxingTrainSpawnX(UPRIGHT_FIGHTER, UPRIGHT_FIGHTER);
+  assert.ok(
+    trainHalf * 2 < BOXING_ENGAGE_MAX * 1.4,
+    `train spawn gap ${trainHalf * 2} stays near engage max ${BOXING_ENGAGE_MAX}`,
+  );
+  assert.ok(trainHalf >= 2.2, 'train spawn has a minimum half-gap');
   const wideBand = { min: 2.4, max: 10 };
   assert.equal(
     boxingRangeQuality(7, wideBand),
@@ -596,6 +613,48 @@ function assertRewardShaping(): void {
   ok(whiff.whiffSpam > 0, 'whiff spam penalty fires');
   ok(camp.camp > 0, 'camp penalty fires');
   ok(collapsed.collapse > 0, 'collapse penalty fires');
+
+  // Closing while still "far" must beat standing still — the old binary
+  // farFrac landscape made halfway approach identical to wall camping.
+  const wallCamp = createBoxingBehaviorMetrics();
+  wallCamp.fighters[0].steps = 100;
+  wallCamp.fighters[0].farSteps = 100;
+  wallCamp.fighters[0].rangeQualitySum = 0;
+  wallCamp.fighters[0].maxAttemptIdleSeconds = 12;
+  const closingIn = createBoxingBehaviorMetrics();
+  closingIn.fighters[0].steps = 100;
+  closingIn.fighters[0].farSteps = 100;
+  closingIn.fighters[0].rangeQualitySum = 45; // mean 0.45, still outside band
+  closingIn.fighters[0].maxAttemptIdleSeconds = 12;
+  const wallFit = computeBoxingTrainingFitness({
+    score: {
+      divisionId: 'upright',
+      ruleVersion: 1,
+      fighters: [emptyFighterScore(), emptyFighterScore()],
+      hits: [],
+    },
+    winner: null,
+    upright: [0.9, 1],
+    behavior: wallCamp,
+    episodeDuration: 12,
+  });
+  const closeFit = computeBoxingTrainingFitness({
+    score: {
+      divisionId: 'upright',
+      ruleVersion: 1,
+      fighters: [emptyFighterScore(), emptyFighterScore()],
+      hits: [],
+    },
+    winner: null,
+    upright: [0.9, 1],
+    behavior: closingIn,
+    episodeDuration: 12,
+  });
+  ok(
+    closeFit.fitness > wallFit.fitness,
+    'approach while still far beats wall camp',
+  );
+  ok(closeFit.engagement > wallFit.engagement, 'approach raises engagement');
 
   const defenseHeavy = computeBoxingTrainingFitness(engagerInput(), {
     ...DEFAULT_BOXING_PRIORITIES,
@@ -780,8 +839,8 @@ async function assertBoxingLiveBatch(): Promise<void> {
   }
 }
 
-async function assertBoxingV2TSparringLoads(): Promise<void> {
-  const opponent = resolveSparringOpponent('upright', 'boxobot-v2t', 1);
+async function assertBoxingRockySparringLoads(): Promise<void> {
+  const opponent = resolveSparringOpponent('upright', 'rocky-balbobot', 1);
   const simulation = new Simulation();
   await simulation.init();
   try {
@@ -798,8 +857,12 @@ async function assertBoxingV2TSparringLoads(): Promise<void> {
     });
     for (let i = 0; i < 4; i++) simulation.step(FIXED_DT);
     const snap = simulation.snapshot();
-    ok(snap.evolve?.running === true, 'V2T sparring live evolve runs');
-    assert.equal(snap.agents.length, 8, 'V2T sparring still uses trainee+partner pairs');
+    ok(snap.evolve?.running === true, 'Rocky Balbobot sparring live evolve runs');
+    assert.equal(
+      snap.agents.length,
+      8,
+      'Rocky Balbobot sparring still uses trainee+partner pairs',
+    );
   } finally {
     simulation.world?.free();
     simulation.world = null;
@@ -836,8 +899,8 @@ async function assertWorkspaceCornerMatch(): Promise<void> {
   ok(fighterA !== null, 'workspace corner resolves without saveModel');
   ok(fighterB !== null, 'dummy house corner resolves');
   assert.equal(
-    displayNameForTrained('Hopper', 'boxing'),
-    'Hopper · Boxing Points',
+    displayNameForTrained('Hopper', 'boxing', 2.5),
+    'Hopper · Boxing Points · 2.5 Hz',
   );
   const simulation = new Simulation();
   await simulation.init();
@@ -993,7 +1056,7 @@ async function main(): Promise<void> {
   await assertPinnedControllerRate();
   await assertBoxingBrainProbeAndTrainingProgress();
   await assertBoxingLiveBatch();
-  await assertBoxingV2TSparringLoads();
+  await assertBoxingRockySparringLoads();
   await assertWorkspaceCornerMatch();
   await assertTwoRoundBoxingMatch();
   await assertBoxingTrainingFitnessMoves();

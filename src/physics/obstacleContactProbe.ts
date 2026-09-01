@@ -150,6 +150,9 @@ function probeContacts(
         if (!parent) return;
         const obsIdx = idxMap.get(parent.handle);
         const ny = supportNormalY(world, col, other);
+        // contactPairsWith can include a broad-phase pair with no active
+        // manifold. Do not turn proximity into a reported world contact.
+        if (ny == null) return;
         if (obsIdx == null || !obstacles) {
           const key = 'ground';
           let entry = byKey.get(key);

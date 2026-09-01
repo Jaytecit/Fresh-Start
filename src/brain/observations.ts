@@ -1,9 +1,11 @@
 import type { EnvTerrain } from '../env/types';
-import {
-  sampleTerrainGrade,
-  sampleTerrainHeight,
-} from '../env/terrainMath';
 import type { SpawnedCreature } from '../physics/spawn';
+import {
+  bodyTouchesWorld,
+  sampleWorldSurface,
+  type WorldSurfaceContext,
+  type WorldSurfaceVisual,
+} from '../physics/worldSurface';
 import {
   ANG_VEL_SCALE,
   FOOT_CLEARANCE_SCALE,
@@ -35,8 +37,7 @@ export function maxHeadY(creature: SpawnedCreature): number | null {
   return max;
 }
 
-export interface ObservationContext {
-  terrain?: EnvTerrain | null;
+export interface ObservationContext extends WorldSurfaceContext {
   /** Simulated time (s) for phase clock obs. */
   timeSec?: number;
   /** Open-loop clock rate (Hz). Omit → PHASE_CLOCK_HZ; 0 freezes obs 10–11 at 0. */
@@ -45,7 +46,7 @@ export interface ObservationContext {
 
 /**
  * Observation vector (length OBS_COUNT):
- * 0 height          — lowest joint Y / HEIGHT_SCALE
+ * 0 height          — lowest joint clearance above local world surface
  * 1 velX            — mean joint linvel.x / VEL_SCALE
  * 2 velY            — mean joint linvel.y / VEL_SCALE
  * 3 angularVel      — mean bone angvel / ANG_VEL_SCALE
@@ -54,7 +55,7 @@ export interface ObservationContext {
  * 6 footContacts    — fraction of foot joints near surface
  * 7 footClearance   — mean (footY - surfaceY) / FOOT_CLEARANCE_SCALE
  * 8 terrainGrade    — local slope / TERRAIN_GRADE_SCALE
- * 9 headHeight      — marked head Y / HEIGHT_SCALE (0 if unmarked)
+ * 9 headHeight      — marked head clearance above local world surface
  * 10 phaseSin       — sin(2π · phaseClockHz · t) (0 when clock is off)
  * 11 phaseCos       — cos(2π · phaseClockHz · t) (0 when clock is off)
  */
@@ -68,28 +69,38 @@ export function buildObservations(
   const bones = creature.bones;
   const nJ = joints.length;
   const nB = bones.length;
-  const terrain = ctx?.terrain ?? null;
-
   if (nJ === 0) {
     obs.fill(0);
     return obs;
   }
 
-  let minY = Infinity;
+  let minClearance = Infinity;
   let sumVx = 0;
   let sumVy = 0;
   let sumX = 0;
   let contacts = 0;
+  const contactByBody = new Map<number, boolean>();
+  const touchesWorld = (j: SpawnedCreature['joints'][number]): boolean => {
+    const handle = j.body.handle;
+    const cached = contactByBody.get(handle);
+    if (cached != null) return cached;
+    const touching = bodyTouchesWorld(ctx?.world, j.body);
+    contactByBody.set(handle, touching);
+    return touching;
+  };
 
   for (const j of joints) {
     const t = j.body.translation();
     const v = j.body.linvel();
-    if (t.y < minY) minY = t.y;
     sumVx += v.x;
     sumVy += v.y;
     sumX += t.x;
-    const surface = sampleTerrainHeight(terrain, t.x);
-    if (t.y < surface + GROUND_CONTACT_Y) contacts++;
+    const surface = sampleWorldSurface(ctx, t.x, t.y).height;
+    minClearance = Math.min(minClearance, t.y - surface);
+    if (
+      touchesWorld(j) ||
+      t.y < surface + GROUND_CONTACT_Y
+    ) contacts++;
   }
 
   let sumAng = 0;
@@ -106,14 +117,17 @@ export function buildObservations(
   let sumFootClear = 0;
   for (const i of feet) {
     const t = joints[i].body.translation();
-    const surface = sampleTerrainHeight(terrain, t.x);
+    const surface = sampleWorldSurface(ctx, t.x, t.y).height;
     sumFootClear += t.y - surface;
-    if (t.y < surface + GROUND_CONTACT_Y) footContacts++;
+    if (
+      touchesWorld(joints[i]) ||
+      t.y < surface + GROUND_CONTACT_Y
+    ) footContacts++;
   }
   const nFeet = Math.max(1, feet.length);
   const meanX = sumX / nJ;
 
-  obs[0] = minY / HEIGHT_SCALE;
+  obs[0] = minClearance / HEIGHT_SCALE;
   obs[1] = sumVx / nJ / VEL_SCALE;
   obs[2] = sumVy / nJ / VEL_SCALE;
   obs[3] = nB > 0 ? sumAng / nB / ANG_VEL_SCALE : 0;
@@ -121,9 +135,18 @@ export function buildObservations(
   obs[5] = contacts / nJ;
   obs[6] = footContacts / nFeet;
   obs[7] = sumFootClear / nFeet / FOOT_CLEARANCE_SCALE;
-  obs[8] = sampleTerrainGrade(terrain, meanX);
-  const headY = maxHeadY(creature);
-  obs[9] = headY === null ? 0 : headY / HEIGHT_SCALE;
+  const meanY = joints.reduce((sum, j) => sum + j.body.translation().y, 0) / nJ;
+  obs[8] = sampleWorldSurface(ctx, meanX, meanY).grade;
+  let headClearance: number | null = null;
+  for (const j of joints) {
+    if (!j.isHead) continue;
+    const t = j.body.translation();
+    const clear = t.y - sampleWorldSurface(ctx, t.x, t.y).height;
+    headClearance = headClearance == null
+      ? clear
+      : Math.max(headClearance, clear);
+  }
+  obs[9] = headClearance === null ? 0 : headClearance / HEIGHT_SCALE;
 
   const t = ctx?.timeSec ?? 0;
   const clockHz = clampPhaseClockHz(ctx?.phaseClockHz);
@@ -168,11 +191,12 @@ export function minJointY(creature: SpawnedCreature): number {
 export function minJointClearance(
   creature: SpawnedCreature,
   terrain?: EnvTerrain | null,
+  surfaces?: readonly WorldSurfaceVisual[] | null,
 ): number {
   let min = Infinity;
   for (const j of creature.joints) {
     const t = j.body.translation();
-    const surface = sampleTerrainHeight(terrain, t.x);
+    const surface = sampleWorldSurface({ terrain, surfaces }, t.x, t.y).height;
     min = Math.min(min, t.y - surface);
   }
   return min;

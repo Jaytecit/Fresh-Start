@@ -55,6 +55,14 @@ export const GOAL_CATALOG: GoalDef[] = [
     skills: ['walking', 'free'],
   },
   {
+    id: 'roll',
+    task: 'roll',
+    title: 'Roll',
+    blurb:
+      'Forward travel on free (un-motorised) wheels — friction rollers only. Other Walk goals disallow free wheels.',
+    skills: ['walking', 'free'],
+  },
+  {
     id: 'jump',
     task: 'jump',
     title: 'Jump Height',

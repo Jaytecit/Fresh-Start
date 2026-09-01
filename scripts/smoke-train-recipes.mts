@@ -28,6 +28,12 @@ import {
   PHASE_CLOCK_HZ_MAX,
 } from '../src/brain/constants.ts';
 import { defaultGaKnobSet } from '../src/brain/trainingRecipes.ts';
+import {
+  applyGoalPriorities,
+  DEFAULT_GOAL_PRIORITIES,
+  relevantPriorityKeys,
+} from '../src/brain/goalPriorities.ts';
+import { displayNameForTrained } from '../src/library/fileVocabulary.ts';
 
 async function main() {
   if (defaultGaKnobSet().phaseClockHz !== PHASE_CLOCK_HZ) {
@@ -44,6 +50,61 @@ async function main() {
   }
   if (formatPhaseClockHz(0) !== 'off') {
     throw new Error('0 Hz clock labels as off');
+  }
+  if (
+    displayNameForTrained('Hopper', 'run', 2.5) !== 'Hopper · Run · 2.5 Hz'
+  ) {
+    throw new Error('trained name must include rhythm Hz');
+  }
+  if (displayNameForTrained('Hopper', 'run', 0) !== 'Hopper · Run · off') {
+    throw new Error('trained name must label 0 Hz as off');
+  }
+  if (displayNameForTrained('Hopper', 'run') !== 'Hopper · Run') {
+    throw new Error('trained name without rhythm stays body · goal');
+  }
+
+  const runKeys = relevantPriorityKeys('run');
+  if (!runKeys.includes('speed') || !runKeys.includes('distance')) {
+    throw new Error('run should expose distance + speed priorities');
+  }
+  const stayKeys = relevantPriorityKeys('stay');
+  if (stayKeys.includes('speed') || stayKeys.includes('distance')) {
+    throw new Error('stay should hide distance + speed priorities');
+  }
+  const jumpKeys = relevantPriorityKeys('jump');
+  if (jumpKeys.includes('speed')) {
+    throw new Error('jump height should not expose a speed priority');
+  }
+  const slow = applyGoalPriorities(10, {
+    distance: 20,
+    peakSpeed: 0.5,
+    uprightQuality: 1,
+    fell: false,
+    priorities: {
+      ...DEFAULT_GOAL_PRIORITIES,
+      speed: 1,
+      distance: 0,
+      upright: 0,
+      dontFall: 0,
+    },
+    task: 'run',
+  });
+  const fast = applyGoalPriorities(10, {
+    distance: 20,
+    peakSpeed: 4,
+    uprightQuality: 1,
+    fell: false,
+    priorities: {
+      ...DEFAULT_GOAL_PRIORITIES,
+      speed: 1,
+      distance: 0,
+      upright: 0,
+      dontFall: 0,
+    },
+    task: 'run',
+  });
+  if (!(fast > slow)) {
+    throw new Error('speed priority must reward higher peakSpeed');
   }
 
   if (!isFeatureEnabled('trainTelemetryLog')) {
@@ -125,7 +186,7 @@ async function main() {
       shortTriesFirst: true,
       stopAfterFall: true,
     },
-    priorities: { distance: 0.7, upright: 0.4, dontFall: 0.6 },
+    priorities: { distance: 0.7, speed: 0.5, upright: 0.4, dontFall: 0.6 },
     onProgress: (p) => {
       if (p.generation > 0) sawGen = true;
     },

@@ -244,17 +244,33 @@ export function validateShareBody(raw: string): ServerShareResult {
         ...(j.isFoot === true ? { isFoot: true } : {}),
         ...(j.isHead === true ? { isHead: true } : {}),
         ...(j.isWheel === true ? { isWheel: true } : {}),
+        ...(j.isGuideRing === true ? { isGuideRing: true } : {}),
+        ...(j.isGuideRing === true && j.guideRingMode === 'fixed'
+          ? { guideRingMode: 'fixed' as const }
+          : {}),
       })),
       bones: bones.map((b) => ({
         id: b.id as number,
         startJointId: b.startJointId as number,
         endJointId: b.endJointId as number,
         ...(b.rigid === true ? { rigid: true } : {}),
+        ...(Array.isArray(b.slidesThroughJointIds) &&
+        b.slidesThroughJointIds.length > 0
+          ? { slidesThroughJointIds: b.slidesThroughJointIds }
+          : typeof b.slidesThroughJointId === 'number'
+            ? { slidesThroughJointIds: [b.slidesThroughJointId] }
+            : {}),
       })),
       muscles: muscles.map((m) => ({
         id: m.id as number,
         startBoneId: m.startBoneId as number,
         endBoneId: m.endBoneId as number,
+        ...(typeof m.startAnchor === 'number' && m.startAnchor !== 0.5
+          ? { startAnchor: m.startAnchor }
+          : {}),
+        ...(typeof m.endAnchor === 'number' && m.endAnchor !== 0.5
+          ? { endAnchor: m.endAnchor }
+          : {}),
       })),
     },
   };

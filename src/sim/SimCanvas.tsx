@@ -9,9 +9,10 @@ import {
 } from '../physics/constants';
 import { isFeatureEnabled } from '../port/featureFlags';
 import {
-  camYForGroundAtBottom,
+  camYForVerticalFollow,
   createCamera,
   CREATURE_CAM_ZOOM_MIN,
+  minCamYForVisibleFocus,
   screenToWorld,
   type Camera,
 } from './Camera';
@@ -113,6 +114,7 @@ export function SimCanvas({
   const discoOverviewAppliedRef = useRef(false);
   const fpsEmaRef = useRef(60);
   const msEmaRef = useRef(16);
+  const focusYRef = useRef(0);
 
   // Keep draw position in sync when parent updates (and not mid-drag).
   useEffect(() => {
@@ -167,6 +169,7 @@ export function SimCanvas({
         });
       }
       const rawSnap = simulation.step(dt);
+      focusYRef.current = rawSnap.focusY;
       const snap =
         isFeatureEnabled('visualPoseInterpolation')
           ? applyVisualPoseSmoothing(rawSnap, rawSnap.extrapolateDt)
@@ -202,7 +205,24 @@ export function SimCanvas({
       if (snap.cameraFollow && !dragging && !discoFx) {
         const k = 1 - Math.exp(-6 * Math.min(dt, 0.05));
         cam.x += (snap.focusX - cam.x) * k;
-        cam.y = camYForGroundAtBottom(h, cam.zoom, cam.insetBottom);
+        const targetY = camYForVerticalFollow(
+          h,
+          cam.zoom,
+          snap.focusY,
+          cam.insetBottom,
+        );
+        cam.y += (targetY - cam.y) * k;
+        // Very strong launch pads can outrun easing for a few frames. Keep a
+        // hard top margin so the active creature never leaves the viewport.
+        cam.y = Math.max(
+          cam.y,
+          minCamYForVisibleFocus(
+            h,
+            cam.zoom,
+            snap.focusY,
+            cam.insetBottom,
+          ),
+        );
       }
       // Assigning canvas.width/height resets the buffer every time — only
       // when the backing-store size actually changes.
@@ -258,7 +278,7 @@ export function SimCanvas({
         drawBoxingHud(ctx, w, snap);
       }
 
-      // Edge rulers last so height/distance stay visible over scenery / creatures.
+      // Edge rulers last; the distance strip is framed below the ground plane.
       if (isFeatureEnabled('simAxisRulers') && !discoFx && !useGreenscreen) {
         drawSimAxisRulers(ctx, cam, w, h);
       }
@@ -449,9 +469,10 @@ export function SimCanvas({
       );
       if (!(isFeatureEnabled('discoMode') && discoFxRef.current)) {
         const box = canvas.getBoundingClientRect();
-        camRef.current.y = camYForGroundAtBottom(
+        camRef.current.y = camYForVerticalFollow(
           box.height,
           camRef.current.zoom,
+          focusYRef.current,
           camRef.current.insetBottom,
         );
       }

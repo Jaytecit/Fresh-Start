@@ -1,7 +1,15 @@
 import { scrubClothAfterDelete } from '../appearance/clothOps';
 import { nextDriveGroupId, normalizeDriveGroup } from '../brain/driveGroups';
 import type { BoneDef, CreatureDesign, JointDef, MuscleDef } from '../creature/types';
-import { isRigidBoneDef } from '../creature/types';
+import {
+  isFixedGuideHalfBone,
+  isRigidBoneDef,
+  isSlidingBoneDef,
+  nextId,
+  normalizeMuscleAnchor,
+  slidingGuideRingIds,
+  withSlidingGuideRings,
+} from '../creature/types';
 import { isFeatureEnabled } from '../port/featureFlags';
 import { isAeroType } from './aeroValidation';
 
@@ -28,6 +36,14 @@ export function updateJoint(
     joints: design.joints.map((j) => {
       if (j.id !== jointId) return j;
       const next = { ...j, ...patch };
+      if (patch.isGuideRing === false) {
+        delete next.isGuideRing;
+        delete next.guideRingMode;
+      }
+      if ('guideRingMode' in patch) {
+        if (patch.guideRingMode === 'fixed') next.guideRingMode = 'fixed';
+        else delete next.guideRingMode;
+      }
       if (patch.isFoot === false) delete next.isFoot;
       if (patch.isHead === false) delete next.isHead;
       if (patch.isGlove === false) delete next.isGlove;
@@ -39,7 +55,13 @@ export function updateJoint(
       if (patch.isWheel === false) {
         delete next.isWheel;
         delete next.motorStrength;
+        delete next.wheelDrive;
       }
+      if ('wheelDrive' in patch) {
+        if (patch.wheelDrive === 'free') next.wheelDrive = 'free';
+        else delete next.wheelDrive;
+      }
+      if (next.wheelDrive === 'free') delete next.motorStrength;
       return next;
     }),
   };
@@ -54,8 +76,21 @@ export function updateBone(
     ...design,
     bones: design.bones.map((b) => {
       if (b.id !== boneId) return b;
-      const next = { ...b, ...patch };
+      let next = { ...b, ...patch };
       if (patch.rigid === false) delete next.rigid;
+      if (
+        'slidesThroughJointIds' in patch ||
+        'slidesThroughJointId' in patch
+      ) {
+        const ids =
+          patch.slidesThroughJointIds !== undefined
+            ? (patch.slidesThroughJointIds ?? [])
+            : slidingGuideRingIds({
+                slidesThroughJointId: patch.slidesThroughJointId,
+                slidesThroughJointIds: next.slidesThroughJointIds,
+              });
+        next = withSlidingGuideRings(next, ids);
+      }
       if (patch.aeroArea !== undefined && patch.aeroArea <= 0) {
         delete next.aeroArea;
         delete next.aeroType;
@@ -73,14 +108,108 @@ export function updateBone(
           next.aeroType = patch.aeroType;
         }
       }
-      // Rigid struts cannot host aero.
+      // Rigid struts cannot host aero or slide through a guide ring.
       if (isRigidBoneDef(next)) {
         delete next.aeroArea;
         delete next.aeroType;
+        next = withSlidingGuideRings(next, []);
       }
       return next;
     }),
   };
+}
+
+/**
+ * Draw a guide bone: insert a ring joint at the midpoint and two hinge halves.
+ * Returns null if the endpoints are invalid or already directly linked.
+ */
+export function addGuideBone(
+  design: CreatureDesign,
+  startJointId: number,
+  endJointId: number,
+  mode: 'hinge' | 'fixed' = 'hinge',
+): CreatureDesign | null {
+  if (startJointId === endJointId) return null;
+  const start = design.joints.find((j) => j.id === startJointId);
+  const end = design.joints.find((j) => j.id === endJointId);
+  if (!start || !end) return null;
+  const exists = design.bones.some(
+    (b) =>
+      (b.startJointId === startJointId && b.endJointId === endJointId) ||
+      (b.startJointId === endJointId && b.endJointId === startJointId),
+  );
+  if (exists) return null;
+  const mx = (start.x + end.x) / 2;
+  const my = (start.y + end.y) / 2;
+  if (Math.hypot(end.x - start.x, end.y - start.y) < 1e-4) return null;
+  const ringId = nextId(design.joints);
+  const halfA = nextId(design.bones);
+  const halfB = halfA + 1;
+  return {
+    ...design,
+    joints: [
+      ...design.joints,
+      {
+        id: ringId,
+        x: mx,
+        y: my,
+        isGuideRing: true,
+        ...(mode === 'fixed' ? { guideRingMode: 'fixed' as const } : {}),
+      },
+    ],
+    bones: [
+      ...design.bones,
+      { id: halfA, startJointId, endJointId: ringId },
+      { id: halfB, startJointId: ringId, endJointId },
+    ],
+  };
+}
+
+/** Guide rings the bone segment passes close to, ordered along the segment. */
+export function findGuideRingsForBoneSegment(
+  design: CreatureDesign,
+  startJointId: number,
+  endJointId: number,
+  maxDist = 0.35,
+): number[] {
+  if (!isFeatureEnabled('guideRingBones')) return [];
+  const a = design.joints.find((j) => j.id === startJointId);
+  const b = design.joints.find((j) => j.id === endJointId);
+  if (!a || !b) return [];
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const len = Math.hypot(dx, dy);
+  if (len < 1e-4) return [];
+  const ux = dx / len;
+  const uy = dy / len;
+  const hits: Array<{ id: number; t: number }> = [];
+  for (const j of design.joints) {
+    if (!j.isGuideRing) continue;
+    if (j.id === startJointId || j.id === endJointId) continue;
+    const rx = j.x - a.x;
+    const ry = j.y - a.y;
+    const t = rx * ux + ry * uy;
+    if (t < 0 || t > len) continue;
+    const px = a.x + ux * t;
+    const py = a.y + uy * t;
+    const dist = Math.hypot(j.x - px, j.y - py);
+    if (dist <= maxDist) hits.push({ id: j.id, t });
+  }
+  hits.sort((p, q) => p.t - q.t);
+  return hits.map((h) => h.id);
+}
+
+/** @deprecated Use findGuideRingsForBoneSegment. */
+export function findGuideRingForBoneSegment(
+  design: CreatureDesign,
+  startJointId: number,
+  endJointId: number,
+  maxDist = 0.35,
+): number | null {
+  return (
+    findGuideRingsForBoneSegment(design, startJointId, endJointId, maxDist)[0] ??
+    null
+  );
 }
 
 /** True when a muscle endpoint bone is a rigid strut (illegal). */
@@ -89,10 +218,12 @@ export function muscleUsesRigidBone(
   startBoneId: number,
   endBoneId: number,
 ): boolean {
-  if (!isFeatureEnabled('rigidStruts')) return false;
   for (const id of [startBoneId, endBoneId]) {
     const bone = design.bones.find((b) => b.id === id);
-    if (bone && isRigidBoneDef(bone)) return true;
+    if (!bone) continue;
+    if (isFeatureEnabled('rigidStruts') && isRigidBoneDef(bone)) return true;
+    if (isFeatureEnabled('guideRingBones') && isFixedGuideHalfBone(design, bone))
+      return true;
   }
   return false;
 }
@@ -118,6 +249,16 @@ export function updateMuscle(
         const g = normalizeDriveGroup(patch.driveGroup);
         if (g === undefined) delete next.driveGroup;
         else next.driveGroup = g;
+      }
+      if ('startAnchor' in patch) {
+        const a = normalizeMuscleAnchor(patch.startAnchor);
+        if (a === 0.5) delete next.startAnchor;
+        else next.startAnchor = a;
+      }
+      if ('endAnchor' in patch) {
+        const a = normalizeMuscleAnchor(patch.endAnchor);
+        if (a === 0.5) delete next.endAnchor;
+        else next.endAnchor = a;
       }
       return next;
     }),
@@ -182,7 +323,14 @@ export function deleteJoint(design: CreatureDesign, jointId: number): CreatureDe
   return {
     ...design,
     joints: design.joints.filter((j) => j.id !== jointId),
-    bones: design.bones.filter((b) => !removedBoneIds.has(b.id)),
+    bones: design.bones
+      .filter((b) => !removedBoneIds.has(b.id))
+      .map((b) => {
+        const before = slidingGuideRingIds(b);
+        const rings = before.filter((id) => id !== jointId);
+        if (rings.length === before.length) return b;
+        return withSlidingGuideRings(b, rings);
+      }),
     muscles: design.muscles.filter(
       (m) => !removedBoneIds.has(m.startBoneId) && !removedBoneIds.has(m.endBoneId),
     ),
@@ -218,3 +366,11 @@ export function deleteMuscle(design: CreatureDesign, muscleId: number): Creature
     muscles: design.muscles.filter((m) => m.id !== muscleId),
   };
 }
+
+export function isGuideRingJoint(
+  joint: Pick<JointDef, 'isGuideRing'>,
+): boolean {
+  return joint.isGuideRing === true;
+}
+
+export { isSlidingBoneDef, slidingGuideRingIds, withSlidingGuideRings };

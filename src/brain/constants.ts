@@ -114,15 +114,17 @@ export const FALL_PENALTY = 2;
 
 /**
  * C2.9 score regions.
- * Penalty `rate` = fitness / second while overlapping.
- * Reward `rate` = flat fitness bonus on first touch.
+ * Penalty/bonus `rate` = fitness / second while overlapping.
+ * Hazard/reward `rate` = flat fitness delta on first touch.
  * Landing `rate` = heavy touch-once after min airborne time.
  */
-export const SCORE_REGION_DEFAULT_PENALTY_RATE = 1;
-export const SCORE_REGION_DEFAULT_REWARD_RATE = 1;
+export const SCORE_REGION_DEFAULT_PENALTY_RATE = 2;
+export const SCORE_REGION_DEFAULT_HAZARD_RATE = 5;
+export const SCORE_REGION_DEFAULT_REWARD_RATE = 3;
+export const SCORE_REGION_DEFAULT_BONUS_RATE = 0.5;
 export const SCORE_REGION_DEFAULT_LANDING_RATE = 12;
 export const SCORE_REGION_MIN_RATE = 0;
-export const SCORE_REGION_MAX_RATE = 40;
+export const SCORE_REGION_MAX_RATE = 200;
 /** Default full size for newly placed regions (world units). */
 export const SCORE_REGION_DEFAULT_W = 15;
 export const SCORE_REGION_DEFAULT_H = 10;
@@ -158,6 +160,8 @@ export const SPRINT_DIST_SCALE = 0.15;
 export const SPRINT_FALL_PROGRESS_FLOOR = 0.5;
 /** Priority tilt: meters of travel that saturate the distance slider. */
 export const GOAL_PRIORITY_DISTANCE_SCALE = 40;
+/** Priority tilt: peak horizontal speed (m/s) that saturates the speed slider. */
+export const GOAL_PRIORITY_SPEED_SCALE = 4;
 /** Speed task: peak COM speed scale (m/s → fitness). */
 export const SPEED_PEAK_SCALE = 4;
 /** Speed task: travel contribution. */

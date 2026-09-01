@@ -342,7 +342,7 @@ function buildChapters(
             <div>
               <dt>Library</dt>
               <dd>
-                Bodies, Trained, and Public creations. Back to sandbox returns
+                Bodies, Brains, Trained, and Public creations. Back to sandbox returns
                 to your last sandbox mode.
               </dd>
             </div>
@@ -382,17 +382,17 @@ function buildChapters(
           <ol className="tutorial-steps">
             <li>
               <div>
-                <strong>Confirm the starter setup.</strong> Walk, Run, Flat
-                Ground, and a Floppy Chain are already loaded. Change skill on
-                the strip above the canvas if you want a different challenge.
+                <strong>Confirm the starter setup.</strong> Walk, Run, and Flat
+                Ground are already selected. The body workspace starts empty —
+                you will draw or load one next. Change skill on the strip above
+                the canvas if you want a different challenge.
               </div>
               {jump('Skill strip', 'edit', 'first-loop', 'first-loop-skill')}
             </li>
             <li>
               <div>
-                <strong>Tweak or rebuild the body.</strong> Open Build — Floppy
-                Chain is a friendly starter — or draw your own with the skill
-                tips in mind.
+                <strong>Build a body.</strong> Open Build and place joints,
+                bones, and muscles — or load a body you already saved.
               </div>
               {jump(
                 'Build',
@@ -611,7 +611,7 @@ function buildChapters(
               <strong>Priorities</strong> sliders tilt the score mix — not the
               physics. Only sliders that actually affect the selected goal are
               shown (flight goals hide “Stay upright”; posture goals hide
-              “Distance”).
+              “Distance” / “Speed”; locomotion and races include “Speed”).
             </li>
             <li>
               <strong>Train in stages</strong> walks Stay tall → Run → Sprint
@@ -659,11 +659,11 @@ function buildChapters(
           </ul>
           <h3>Scoring the course itself</h3>
           <p>
-            The Course tab has scoring tools beyond terrain: penalty
-            zones (lose points per second inside), reward zones (touch-once
-            bonus), start / checkpoint / finish markers (bonuses on every goal
-            when both start and finish are placed), and
-            launch pads + landing zones for flight goals.
+            The Course tab has scoring tools beyond terrain: continuous
+            penalty/bonus zones, one-shot hazard/reward zones, and landing
+            zones (feet touch after airtime). Select a zone to tune its value.
+            Start / checkpoint / finish markers pay bonuses on every goal when
+            both ends are placed; launch pads support flight goals.
           </p>
           <div className="tutorial-actions">
             {jump('Open Train', 'train', 'advanced', 'advanced-train')}
@@ -684,8 +684,8 @@ function buildChapters(
         <>
           <ul>
             <li>
-              <strong>Empty design?</strong> Load a preset or place joints in
-              the builder first.
+              <strong>Empty design?</strong> Place joints in the builder, or
+              load a saved body from Library.
             </li>
             <li>
               <strong>Evolve greyed out?</strong> The body needs muscles (or

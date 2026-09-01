@@ -6,9 +6,10 @@
  *   [muscleCh0..muscleChN, wheel0..wheelM] in joint-array order.
  */
 import type { JointDef, MuscleDef } from '../creature/types';
+import { jointIsMotorWheel } from '../creature/types';
 
 export type DriveGroupFields = Pick<MuscleDef, 'id' | 'driveGroup'>;
-export type WheelJointFields = Pick<JointDef, 'isWheel'>;
+export type WheelJointFields = Pick<JointDef, 'isWheel' | 'wheelDrive'>;
 
 /** Positive integer group id, else undefined. */
 export function normalizeDriveGroup(value: unknown): number | undefined {
@@ -21,7 +22,7 @@ export function normalizeDriveGroup(value: unknown): number | undefined {
 export function countWheelActuators(joints: WheelJointFields[]): number {
   let n = 0;
   for (const j of joints) {
-    if (j.isWheel) n += 1;
+    if (jointIsMotorWheel(j)) n += 1;
   }
   return n;
 }

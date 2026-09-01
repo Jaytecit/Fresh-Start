@@ -727,9 +727,8 @@ export function selectionLabel(
   if (sel.kind === 'region') {
     const r = (env.regions ?? []).find((x) => x.id === sel.id);
     if (!r) return 'Region';
-    const unit = r.kind === 'penalty' ? '/s' : ' once';
-    const label =
-      r.kind === 'landing' ? 'landing' : r.kind === 'penalty' ? 'penalty' : 'reward';
+    const unit = r.kind === 'penalty' || r.kind === 'bonus' ? '/s' : ' once';
+    const label = r.kind;
     return `${label} · ${r.w.toFixed(1)}×${r.h.toFixed(1)} · rate ${r.rate.toFixed(2)}${unit}`;
   }
   if (sel.kind === 'marker') {

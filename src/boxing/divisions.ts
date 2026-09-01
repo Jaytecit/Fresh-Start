@@ -1,6 +1,7 @@
 import { countDesignActuatorChannels } from '../brain/driveGroups';
 import {
   isRigidBoneDef,
+  jointIsMotorWheel,
   type CreatureDesign,
   type JointDef,
 } from '../creature/types';
@@ -79,7 +80,7 @@ export function computeBoxingMetrics(design: CreatureDesign): BoxingMetrics {
     if (joint.isFoot) feet++;
     if (joint.isGlove) gloves++;
     if (joint.isHitTarget) targets++;
-    if (joint.isWheel) wheels++;
+    if (jointIsMotorWheel(joint)) wheels++;
     if (
       (joint.isGlove && joint.isHitTarget) ||
       (joint.isGlove && joint.isFoot)
@@ -133,7 +134,7 @@ function commonReasons(
   if (m.targets < 1 || m.targets > 4) {
     reasons.push(`Requires 1–4 marked hit targets (found ${m.targets}).`);
   }
-  if (m.wheels > 0) reasons.push('Wheels are not permitted.');
+  if (m.wheels > 0) reasons.push('Motor wheels are not permitted.');
   if (m.aeroArea > 0.05) reasons.push('Aero surfaces are not permitted.');
   if (m.conflictingMarks > 0) {
     reasons.push('A glove cannot also be a foot or hit target.');

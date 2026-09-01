@@ -57,7 +57,7 @@ All optional; defaults work. When you want to steer a run:
 - **Priorities** — sliders that tilt the score mix (not physics). Only sliders relevant to the selected goal are shown. **Train in stages** chains Stay tall → Run → Sprint; **Train course stages** grows a course as fitness clears each step.
 - **More training options** — raycast whisker senses (needs a fresh evolve), race your record (ghost), messy bodies (mass/length jitter), evolve body traits / structure, and a downloadable training log.
 - **Reading a run** — the **Rewards** panel breaks the best score into its terms; **Stats** and the network visualizer show fitness history and the live brain.
-- **Course scoring** (Course tab) — penalty zones, touch-once reward zones, start / checkpoint / finish markers for timed sprints, launch pads + landing zones for flight.
+- **Course scoring** (Course tab) — continuous penalty/bonus zones, touch-once hazard/reward zones, editable values, start / checkpoint / finish markers for timed sprints, and launch pads + landing zones for flight.
 
 ## Fun ideas to try next
 

@@ -1,13 +1,17 @@
-import {
-  GROUNDED_FIGHTER,
-  OPEN_FRAME_FIGHTER,
-  UPRIGHT_FIGHTER,
-} from '../boxing/referenceFighters';
-import { BOXOBOT_V2 } from '../boxing/sparringOpponents';
-import { BOXOBOT } from './boxoBot';
-import { QUARTER_ROD_TRAIN } from './couplingRodTrain';
-import { JOUSTBOT } from './joustBot';
 import type { CreatureDesign } from './types';
+
+/** Empty workspace body — product ships with no preset creatures. */
+export const EMPTY_BODY: CreatureDesign = {
+  name: 'Custom',
+  joints: [],
+  bones: [],
+  muscles: [],
+};
+
+/**
+ * Fixture designs for smoke tests and internal tooling.
+ * Not shipped in the Creatures / Load preset catalog (`PRESETS` is empty).
+ */
 
 /** Under-braced serial chain — collapses / pancakes without cross-bracing. */
 export const FLOPPY_CHAIN: CreatureDesign = {
@@ -271,19 +275,5 @@ export const CHUTE_DROPPER: CreatureDesign = {
   ],
 };
 
-export const PRESETS: CreatureDesign[] = [
-  SIMPLE_HOPPER,
-  DART_STRIDER,
-  FLOPPY_CHAIN,
-  MOTOR_CART,
-  SIMPLE_GLIDER,
-  SIMPLE_FLAPPER,
-  CHUTE_DROPPER,
-  BOXOBOT,
-  BOXOBOT_V2,
-  UPRIGHT_FIGHTER,
-  GROUNDED_FIGHTER,
-  OPEN_FRAME_FIGHTER,
-  JOUSTBOT,
-  QUARTER_ROD_TRAIN,
-];
+/** Product preset catalog — intentionally empty (user-authored bodies only). */
+export const PRESETS: CreatureDesign[] = [];

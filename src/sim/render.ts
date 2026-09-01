@@ -26,7 +26,14 @@ import {
   PARA_VIS_WIDTH_SCALE,
 } from '../appearance/parachuteVisual';
 import { driveGroupStrokeColor, normalizeDriveGroup } from '../brain/driveGroups';
-import type { CreatureDesign } from '../creature/types';
+import {
+  isFixedGuideHalfBone,
+  isRigidBoneDef,
+  muscleAnchorOnBone,
+  MUSCLE_ANCHOR_SITES,
+  normalizeMuscleAnchor,
+  type CreatureDesign,
+} from '../creature/types';
 import { EDITOR_GRID } from '../editor/grid';
 import { GROUND_Y, JOINT_RADIUS, WHEEL_RADIUS_DEFAULT, clampWheelRadius } from '../physics/constants';
 import { isFeatureEnabled } from '../port/featureFlags';
@@ -46,6 +53,11 @@ import type { AgentSnapshot, SimulationSnapshot } from './simulation';
  */
 const JOINT_NODE_VISUAL_SCALE = 0.5;
 
+/** Scratch points for agent draw — reused to avoid per-part allocations. */
+const _scrA = { x: 0, y: 0 };
+const _scrB = { x: 0, y: 0 };
+const _scrC = { x: 0, y: 0 };
+
 function jointNodeScreenRadius(
   worldRadius: number,
   zoom: number,
@@ -56,6 +68,55 @@ function jointNodeScreenRadius(
 
 function jointNodeScreenPx(px: number): number {
   return px * JOINT_NODE_VISUAL_SCALE;
+}
+
+/**
+ * Spokes + hub that follow Rapier wheel rotation so spin reads clearly.
+ * Endpoints are projected in world space so the Y-flip camera stays correct.
+ */
+function drawWheelRotationMark(
+  ctx: CanvasRenderingContext2D,
+  cam: Camera,
+  w: number,
+  h: number,
+  worldX: number,
+  worldY: number,
+  worldRadius: number,
+  angle: number,
+): void {
+  const spoke = worldRadius * 0.82;
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = '#2a3340';
+  ctx.lineWidth = jointNodeScreenPx(2.25);
+  for (let i = 0; i < 2; i++) {
+    const a = angle + (i * Math.PI) / 2;
+    const dx = Math.cos(a) * spoke;
+    const dy = Math.sin(a) * spoke;
+    writeWorldToScreen(cam, w, h, worldX - dx, worldY - dy, _scrA);
+    writeWorldToScreen(cam, w, h, worldX + dx, worldY + dy, _scrB);
+    ctx.beginPath();
+    ctx.moveTo(_scrA.x, _scrA.y);
+    ctx.lineTo(_scrB.x, _scrB.y);
+    ctx.stroke();
+  }
+  // Accent tip on one spoke so direction of spin is obvious.
+  const tipX = worldX + Math.cos(angle) * spoke;
+  const tipY = worldY + Math.sin(angle) * spoke;
+  writeWorldToScreen(cam, w, h, tipX, tipY, _scrC);
+  writeWorldToScreen(cam, w, h, worldX, worldY, _scrA);
+  const hubR = Math.max(1.5, jointNodeScreenRadius(worldRadius, cam.zoom, 1) * 0.18);
+  ctx.fillStyle = '#d4a04a';
+  ctx.beginPath();
+  ctx.arc(_scrA.x, _scrA.y, hubR, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#d4a04a';
+  ctx.lineWidth = jointNodeScreenPx(2.5);
+  ctx.beginPath();
+  ctx.moveTo(_scrA.x, _scrA.y);
+  ctx.lineTo(_scrC.x, _scrC.y);
+  ctx.stroke();
+  ctx.restore();
 }
 
 /** Resolve sprite pose from a live agent (bone- or joint-anchored). */
@@ -341,9 +402,15 @@ export function drawScoreRegions(
     if (r.kind === 'penalty') {
       ctx.fillStyle = 'rgba(190, 70, 70, 0.28)';
       ctx.strokeStyle = 'rgba(220, 110, 100, 0.75)';
+    } else if (r.kind === 'hazard') {
+      ctx.fillStyle = 'rgba(220, 80, 35, 0.32)';
+      ctx.strokeStyle = 'rgba(255, 125, 65, 0.9)';
     } else if (r.kind === 'landing') {
       ctx.fillStyle = 'rgba(210, 160, 50, 0.32)';
       ctx.strokeStyle = 'rgba(240, 190, 70, 0.9)';
+    } else if (r.kind === 'bonus') {
+      ctx.fillStyle = 'rgba(45, 130, 210, 0.28)';
+      ctx.strokeStyle = 'rgba(90, 175, 245, 0.85)';
     } else {
       ctx.fillStyle = 'rgba(70, 160, 100, 0.28)';
       ctx.strokeStyle = 'rgba(110, 200, 140, 0.75)';
@@ -604,11 +671,6 @@ function drawCourseTimerHud(
   ctx.restore();
 }
 
-/** Scratch points for agent draw — reused to avoid per-part allocations. */
-const _scrA = { x: 0, y: 0 };
-const _scrB = { x: 0, y: 0 };
-const _scrC = { x: 0, y: 0 };
-
 function muscleStrokeStyle(
   action: SimulationSnapshot['muscles'][number]['action'],
 ): string {
@@ -802,6 +864,16 @@ function drawAgent(
         ctx.arc(_scrA.x, _scrA.y, r + jointNodeScreenPx(3), 0, Math.PI * 2);
         ctx.stroke();
         ctx.restore();
+        drawWheelRotationMark(
+          ctx,
+          cam,
+          w,
+          h,
+          joint.x,
+          joint.y,
+          joint.radius,
+          joint.angle,
+        );
       }
     }
   }
@@ -915,6 +987,8 @@ export function drawDesign(
     clothDraftJointIds?: number[] | null;
     hoverJointId?: number | null;
     hoverBoneId?: number | null;
+    /** Show 1/4 · 1/2 · 3/4 muscle attachment dots on hinge bones. */
+    showMuscleAnchors?: boolean;
     dragPreview?: {
       kind: 'bone' | 'muscle';
       fromX: number;
@@ -939,10 +1013,10 @@ export function drawDesign(
     boneCenter.set(bone.id, { x: cx, y: cy });
     const selected =
       opts?.selectedBoneId === bone.id || opts?.hoverBoneId === bone.id;
-    if (
-      isFeatureEnabled('rigidStruts') &&
-      bone.rigid === true
-    ) {
+    const asStrut =
+      (isFeatureEnabled('rigidStruts') && isRigidBoneDef(bone)) ||
+      (isFeatureEnabled('guideRingBones') && isFixedGuideHalfBone(design, bone));
+    if (asStrut) {
       drawStrut(ctx, cam, w, h, a.x, a.y, b.x, b.y, selected);
       continue;
     }
@@ -982,8 +1056,18 @@ export function drawDesign(
   }
 
   for (const muscle of design.muscles) {
-    const a = boneCenter.get(muscle.startBoneId);
-    const b = boneCenter.get(muscle.endBoneId);
+    const a =
+      muscleAnchorOnBone(
+        design,
+        muscle.startBoneId,
+        normalizeMuscleAnchor(muscle.startAnchor),
+      ) ?? boneCenter.get(muscle.startBoneId);
+    const b =
+      muscleAnchorOnBone(
+        design,
+        muscle.endBoneId,
+        normalizeMuscleAnchor(muscle.endAnchor),
+      ) ?? boneCenter.get(muscle.endBoneId);
     if (!a || !b) continue;
     const pa = worldToScreen(cam, w, h, a.x, a.y);
     const pb = worldToScreen(cam, w, h, b.x, b.y);
@@ -1009,6 +1093,23 @@ export function drawDesign(
       ctx.textAlign = 'center';
       ctx.textBaseline = 'bottom';
       ctx.fillText(`G${g}`, mx, my - 4);
+    }
+  }
+
+  if (opts?.showMuscleAnchors) {
+    for (const bone of design.bones) {
+      if (isRigidBoneDef(bone) || isFixedGuideHalfBone(design, bone)) continue;
+      for (const t of MUSCLE_ANCHOR_SITES) {
+        const p = muscleAnchorOnBone(design, bone.id, t);
+        if (!p) continue;
+        const s = worldToScreen(cam, w, h, p.x, p.y);
+        const r = t === 0.5 ? jointNodeScreenPx(3.5) : jointNodeScreenPx(2.8);
+        ctx.fillStyle =
+          t === 0.5 ? 'rgba(192, 112, 96, 0.85)' : 'rgba(192, 112, 96, 0.55)';
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
   }
 
@@ -1060,6 +1161,7 @@ export function drawDesign(
       ctx.beginPath();
       ctx.arc(p.x, p.y, r + jointNodeScreenPx(3), 0, Math.PI * 2);
       ctx.stroke();
+      drawWheelRotationMark(ctx, cam, w, h, joint.x, joint.y, worldR, 0);
     }
     if (joint.isFoot) {
       ctx.fillStyle = '#3d9a6a';
@@ -1072,6 +1174,16 @@ export function drawDesign(
       ctx.beginPath();
       ctx.arc(p.x, p.y - r * 0.85, r * 0.35, 0, Math.PI * 2);
       ctx.fill();
+    }
+    if (isFeatureEnabled('guideRingBones') && joint.isGuideRing) {
+      ctx.strokeStyle = selected ? '#f0c040' : '#7a9bb8';
+      ctx.lineWidth = jointNodeScreenPx(2.5);
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, r + jointNodeScreenPx(4), 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, Math.max(2, r * 0.45), 0, Math.PI * 2);
+      ctx.stroke();
     }
   }
 

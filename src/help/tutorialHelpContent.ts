@@ -35,21 +35,21 @@ export const TUTORIAL_HELP: Record<TutorialHelpKey, TutorialHelpContent> = {
   'map-edit': {
     title: 'Build',
     body: [
-      'Draw a body with joints, bones, and muscles — or load a preset.',
+      'Draw a body with joints, bones, and muscles — or load a saved body.',
       'Triangles hold shape better than long floppy chains. Save body stores the body in your library.',
     ],
   },
   'map-creatures': {
     title: 'Library',
     body: [
-      'Bodies, Trained, and Public creations live here. Use body or Use trained to load them.',
+      'Bodies, Brains, Trained, and Public creations live here. Use body, Use brain, or Use trained to load them.',
       'The workspace reminder shows what is loaded. Back to sandbox returns to Build, Train, Combat, or Course.',
     ],
   },
   'first-loop-edit': {
     title: 'Step 2 — The body',
     body: [
-      'A Floppy Chain is already loaded. You can redraw or pick another preset; the loop matters more than perfection.',
+      'The workspace starts empty. Draw a body or load one you saved; the loop matters more than perfection.',
     ],
   },
   'first-loop-skill': {
@@ -68,7 +68,7 @@ export const TUTORIAL_HELP: Record<TutorialHelpKey, TutorialHelpContent> = {
   'first-loop-creatures': {
     title: 'Step 4 — Find what you saved',
     body: [
-      'Bodies, Trained, and Public creations land here. Use body or Use trained to load them.',
+      'Bodies, Brains, Trained, and Public creations land here. Use body, Use brain, or Use trained to load them.',
     ],
   },
   'building-edit': {
@@ -88,7 +88,7 @@ export const TUTORIAL_HELP: Record<TutorialHelpKey, TutorialHelpContent> = {
   'training-creatures': {
     title: 'Trained creatures',
     body: [
-      'Bodies and trained creatures you save appear here. Use body or Use trained to load them. Rename a trained creature from the Trained list.',
+      'Bodies, brains, and trained creatures you save appear here. Use body, Use brain, or Use trained to load them. Rename from the Brains or Trained lists.',
     ],
   },
   'wander-world': {
@@ -119,14 +119,14 @@ export const TUTORIAL_HELP: Record<TutorialHelpKey, TutorialHelpContent> = {
   'advanced-world': {
     title: 'Scoring the course itself',
     body: [
-      'Penalty and reward zones, start / checkpoint / finish markers, and launch pads all change how a course scores. An env with both start and finish pays checkpoint and finish bonuses on every goal.',
+      'Penalty/bonus zones score per second; hazard/reward zones score once; landing zones require airtime. Select a zone to tune its value. Start / checkpoint / finish markers and launch pads also shape the course.',
       'Save the course, then pick it from the Environment strip before training.',
     ],
   },
   'stuck-edit': {
     title: 'Empty or floppy body?',
     body: [
-      'Load a preset, or place joints and brace with triangles / solid struts.',
+      'Place joints and brace with triangles / solid struts, or load a saved body.',
       'Evolve needs muscles (or wheels) on the body.',
     ],
   },

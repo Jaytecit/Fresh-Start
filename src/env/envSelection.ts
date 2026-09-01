@@ -21,7 +21,9 @@ export type EnvTool =
   | 'loop'
   | 'pad'
   | 'penalty'
+  | 'hazard'
   | 'reward'
+  | 'bonus'
   | 'landing'
   | 'start'
   | 'checkpoint'
@@ -37,7 +39,9 @@ export const PLACE_OBSTACLE_TOOLS: Exclude<
   | 'spawn'
   | 'terrain'
   | 'penalty'
+  | 'hazard'
   | 'reward'
+  | 'bonus'
   | 'landing'
   | 'start'
   | 'checkpoint'
@@ -46,8 +50,8 @@ export const PLACE_OBSTACLE_TOOLS: Exclude<
 
 export const PLACE_REGION_TOOLS: Extract<
   EnvTool,
-  'penalty' | 'reward' | 'landing'
->[] = ['penalty', 'reward', 'landing'];
+  'penalty' | 'hazard' | 'reward' | 'bonus' | 'landing'
+>[] = ['penalty', 'hazard', 'reward', 'bonus', 'landing'];
 
 export const PLACE_MARKER_TOOLS: Extract<
   EnvTool,

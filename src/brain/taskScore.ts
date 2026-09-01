@@ -4,6 +4,11 @@
 import type { AeroType } from '../creature/types';
 import type { SpawnedCreature } from '../physics/spawn';
 import {
+  bodyTouchesWorld,
+  sampleWorldSurface,
+  type WorldSurfaceContext,
+} from '../physics/worldSurface';
+import {
   FALL_PENALTY,
   JUMP_HEIGHT_SCALE,
   FLIGHT_AERO_AREA_FULL,
@@ -67,6 +72,7 @@ import {
 } from './courseMarkers';
 import { isFlightTask, type TaskId } from './types';
 import { avgJointX, minJointY } from './observations';
+import { relevantPriorityKeys } from './goalPriorities';
 
 export interface TaskEpisodeMetrics extends EpisodeResult {
   peakHeight: number;
@@ -75,9 +81,9 @@ export interface TaskEpisodeMetrics extends EpisodeResult {
   meanAirHeight: number;
   /** Peak mean horizontal joint speed (m/s). */
   peakSpeed: number;
-  /** C2.9 — accumulated time-in-zone penalty. */
+  /** C2.9 — accumulated continuous penalties + one-shot hazards. */
   regionPenalty: number;
-  /** C2.9 — touch-once reward + landing total. */
+  /** C2.9 — continuous bonuses + one-shot reward + landing total. */
   regionReward: number;
   /** C2.10 — true after start line (or immediately if no start). */
   courseArmed: boolean;
@@ -550,6 +556,29 @@ export function scoreTaskPerformance(
     );
   }
 
+  if (task === 'roll') {
+    const distance = avgJointX(creature) - startX;
+    const base =
+      Math.max(0, distance) / MOTOR_DIST_SCALE - (fell ? FALL_PENALTY : 0);
+    const gated = applyUprightGate(creature, task, Math.max(0, base), uprightMean);
+    return finish(
+      withRegionScore(
+        {
+          fitness: gated.fitness,
+          distance,
+          fell,
+          footLifts,
+          uprightQuality: gated.uprightQuality,
+          peakHeight,
+          airTime,
+          meanAirHeight,
+          peakSpeed,
+        },
+        regionAccum,
+      ),
+    );
+  }
+
   if (task === 'motor_ramp') {
     const distance = Math.max(0, peakDistance ?? avgJointX(creature) - startX);
     const base =
@@ -871,6 +900,7 @@ export function updateJumpFlightTrackers(
   impactSpeed = 0,
   airborneTravel = 0,
   prevAvgX: number | null = null,
+  surfaceCtx?: WorldSurfaceContext,
 ): {
   peakHeight: number;
   airTime: number;
@@ -883,9 +913,12 @@ export function updateJumpFlightTrackers(
   const y = minJointY(creature);
   const avgX = avgJointX(creature);
   const nextPeak = Math.max(peakHeight, y);
-  const airborne = creature.joints.every(
-    (j) => j.body.translation().y > airborneY,
-  );
+  const airborne = creature.joints.every((j) => {
+    if (bodyTouchesWorld(surfaceCtx?.world, j.body)) return false;
+    const t = j.body.translation();
+    const surface = sampleWorldSurface(surfaceCtx, t.x, t.y).height;
+    return t.y - surface > airborneY;
+  });
   let nextAir = airTime;
   let nextIntegral = airHeightIntegral;
   let nextTravel = airborneTravel;
@@ -896,7 +929,24 @@ export function updateJumpFlightTrackers(
     if (prevAvgX != null) {
       nextTravel += Math.max(0, avgX - prevAvgX);
     }
-  } else if (y < FLIGHT_SOFT_LAND_Y) {
+  } else {
+    let minSurfaceClearance = Infinity;
+    for (const j of creature.joints) {
+      const t = j.body.translation();
+      const surface = sampleWorldSurface(surfaceCtx, t.x, t.y).height;
+      minSurfaceClearance = Math.min(minSurfaceClearance, t.y - surface);
+    }
+    if (minSurfaceClearance >= FLIGHT_SOFT_LAND_Y) {
+      return {
+        peakHeight: nextPeak,
+        airTime: nextAir,
+        airHeightIntegral: nextIntegral,
+        meanAirHeight: nextAir > 1e-6 ? nextIntegral / nextAir : 0,
+        impactSpeed: nextImpact,
+        airborneTravel: nextTravel,
+        avgX,
+      };
+    }
     let vySum = 0;
     for (const j of creature.joints) vySum += j.body.linvel().y;
     const vy = vySum / Math.max(1, creature.joints.length);
@@ -1068,7 +1118,7 @@ export function explainTaskScore(
       },
       { label: 'Upright', value: metrics.uprightQuality.toFixed(2) },
     );
-  } else if (task === 'motor') {
+  } else if (task === 'motor' || task === 'roll') {
     terms.push(
       {
         label: 'Distance',
@@ -1162,6 +1212,17 @@ export function explainTaskScore(
     );
   }
 
+  if (
+    relevantPriorityKeys(task).includes('speed') &&
+    !terms.some((t) => t.label === 'Peak speed')
+  ) {
+    terms.push({
+      label: 'Peak speed',
+      value: `${metrics.peakSpeed.toFixed(2)} m/s`,
+      note: 'priority tilt',
+    });
+  }
+
   if (metrics.fell) {
     terms.push({
       label: 'Fall penalty',
@@ -1174,14 +1235,14 @@ export function explainTaskScore(
     terms.push({
       label: 'Zone penalty',
       value: `−${metrics.regionPenalty.toFixed(2)}`,
-      note: 'time in penalty zones',
+      note: 'penalty time + hazards',
     });
   }
   if (metrics.regionReward > 0) {
     terms.push({
       label: 'Zone / landing reward',
       value: `+${metrics.regionReward.toFixed(2)}`,
-      note: 'touch-once',
+      note: 'bonus time + one-shot rewards',
     });
   }
   if (metrics.courseArmed || metrics.checkpointsHit > 0 || metrics.finished) {
@@ -1212,7 +1273,7 @@ export function explainTaskScore(
 /** Short scoring legend for a goal (B4), without live metrics. */
 export function scoringLegendForTask(task: TaskId): string {
   const zoneNote =
-    ' Env zones: penalty time-in-zone · reward touch-once. Start+finish courses pay checkpoint and finish bonuses on every goal.';
+    ' Env zones: penalty/bonus per second · hazard/reward once · landing after airtime. Start+finish courses pay checkpoint and finish bonuses on every goal.';
   switch (task) {
     case 'run':
       return (
@@ -1251,6 +1312,11 @@ export function scoringLegendForTask(task: TaskId): string {
       return 'Peak height + slight forward × upright − fall.' + zoneNote;
     case 'motor':
       return 'Wheeled forward distance × upright − fall.' + zoneNote;
+    case 'roll':
+      return (
+        'Free-wheel forward distance (friction rollers, no motor torque) × upright − fall.' +
+        zoneNote
+      );
     case 'motor_ramp':
       return (
         'Wheeled distance + air time + peak height on the ramp course × upright − fall.' +

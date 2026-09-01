@@ -1,19 +1,21 @@
 /**
- * Motor wheel torque — Rapier addTorque on tagged joints.
+ * Motor wheel torque — Rapier addTorque on tagged motor-wheel joints.
  */
+import { jointIsMotorWheel } from '../creature/types';
 import { MOTOR_TORQUE_SCALE } from './constants';
 import type { SpawnedCreature } from './spawn';
 
 /**
- * Apply torque to wheel joints.
- * `drives[i]` ∈ [-1,1] is the dedicated brain/manual channel for wheel i
- * (joint-array order among `isWheel` joints). Missing entries = 0.
+ * Apply torque to motor-wheel joints.
+ * `drives[i]` ∈ [-1,1] is the dedicated brain/manual channel for motor wheel i
+ * (joint-array order among motor wheels). Missing entries = 0.
+ * Free wheels are ignored.
  */
 export function applyMotorTorques(
   creature: SpawnedCreature,
   drives: ArrayLike<number>,
 ): void {
-  const wheels = creature.joints.filter((j) => j.isWheel);
+  const wheels = creature.joints.filter((j) => jointIsMotorWheel(j));
   if (wheels.length === 0) return;
   for (let i = 0; i < wheels.length; i++) {
     const drive = drives[i] ?? 0;

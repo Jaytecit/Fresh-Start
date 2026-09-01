@@ -3,6 +3,11 @@
  * Sensor hits stay non-solving; this only shapes GA fitness.
  */
 import { instantUprightQuality } from '../brain/fitness';
+import type { CreatureDesign } from '../creature/types';
+import {
+  BOXING_TRAIN_SPAWN_ENGAGE_FRAC,
+  BOXING_TRAIN_SPAWN_MIN,
+} from '../physics/constants';
 import type { SpawnedCreature } from '../physics/spawn';
 import {
   meanHitAccuracy,
@@ -31,6 +36,11 @@ export interface BoxingFighterBehavior {
   engagementSteps: number;
   farSteps: number;
   clinchSteps: number;
+  /**
+   * Sum of `boxingRangeQuality` each step — mean is a continuous approach
+   * signal (binary in-band / far buckets alone give no gradient while closing).
+   */
+  rangeQualitySum: number;
   /** Longest stretch without a new glove attempt (seconds). */
   maxAttemptIdleSeconds: number;
   /** Current no-attempt stretch (seconds). */
@@ -120,6 +130,7 @@ function emptyFighterBehavior(): BoxingFighterBehavior {
     engagementSteps: 0,
     farSteps: 0,
     clinchSteps: 0,
+    rangeQualitySum: 0,
     maxAttemptIdleSeconds: 0,
     attemptIdleSeconds: 0,
     lastAttempts: 0,
@@ -178,6 +189,37 @@ export function creatureSpanX(creature: SpawnedCreature): number {
     if (x > max) max = x;
   }
   return Math.max(0, max - min);
+}
+
+/** Authoring-space width (joint X span) for spawn planning before Rapier. */
+export function designSpanX(design: CreatureDesign): number {
+  if (design.joints.length === 0) return 0;
+  let min = Infinity;
+  let max = -Infinity;
+  for (const joint of design.joints) {
+    if (joint.x < min) min = joint.x;
+    if (joint.x > max) max = joint.x;
+  }
+  return Math.max(0, max - min);
+}
+
+/**
+ * Half-gap for live Boxing train pairs. Sized from both bodies so a short
+ * walk reaches the engage band (old fixed ±12 left pairs stranded ~3× too far).
+ */
+export function boxingTrainSpawnX(
+  trainee: CreatureDesign,
+  opponent: CreatureDesign,
+): number {
+  const combined = designSpanX(trainee) + designSpanX(opponent);
+  const engageMax =
+    combined > 0.5
+      ? combined * BOXING_ENGAGE_MAX_WIDTH_FRAC
+      : BOXING_ENGAGE_MAX;
+  return Math.max(
+    BOXING_TRAIN_SPAWN_MIN,
+    engageMax * BOXING_TRAIN_SPAWN_ENGAGE_FRAC,
+  );
 }
 
 export interface BoxingEngageBand {
@@ -283,9 +325,11 @@ export function updateBoxingBehaviorMetrics(
   // COM distance is symmetric; both fighters share the same band classification.
   const distance = comDistance(own, opponent);
   const band = boxingEngageBand(own, opponent);
+  const rangeQ = boxingRangeQuality(distance, band);
   for (const owner of [0, 1] as const) {
     const row = metrics.fighters[owner];
     row.steps++;
+    row.rangeQualitySum += rangeQ;
     if (distance < band.min) row.clinchSteps++;
     else if (distance > band.max) row.farSteps++;
     else row.engagementSteps++;
@@ -315,6 +359,14 @@ export function computeBoxingTrainingFitness(
   const engagementFrac = behavior.engagementSteps / steps;
   const farFrac = behavior.farSteps / steps;
   const clinchFrac = behavior.clinchSteps / steps;
+  /**
+   * Prefer continuous range quality (approach gradient). Fall back to in-band
+   * fraction when callers only filled step buckets (fixtures / older telemetry).
+   */
+  const meanRangeQuality =
+    behavior.rangeQualitySum > 0
+      ? behavior.rangeQualitySum / steps
+      : engagementFrac;
   const upright = Math.min(1, Math.max(0, result.upright[0]));
   const hitRate = own.attempts > 0 ? own.hits / own.attempts : 0;
 
@@ -332,7 +384,8 @@ export function computeBoxingTrainingFitness(
       Math.min(20, meanHitPower(own)) * 0.25) *
     so;
   const precision = (own.attempts > 0 ? hitRate * 8 : 0) * sp;
-  const engagement = engagementFrac * 6 * se;
+  /** Continuous: closing from far → mid raises fitness before entering the band. */
+  const engagement = meanRangeQuality * 10 * se;
   const stance = upright * 4 * ss;
   const winBonus =
     (result.winner === 0
@@ -352,7 +405,12 @@ export function computeBoxingTrainingFitness(
     (own.attempts >= 4 && hitRate < 0.15
       ? own.attempts * (0.15 - hitRate) * 4
       : 0) * sp;
-  const camp = farFrac * 8 * se;
+  /**
+   * Still punish time fully outside the band, but lighter than before — mean
+   * range quality already rewards approach. Flat farFrac alone made “walk
+   * halfway” identical to “stand still”.
+   */
+  const camp = farFrac * 6 * se;
   const collapse = (upright < 0.45 ? (0.45 - upright) * 20 : 0) * ss;
   const countedOut =
     result.reason === 'count-out' && result.winner !== 0

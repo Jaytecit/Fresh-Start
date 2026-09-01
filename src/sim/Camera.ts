@@ -13,8 +13,16 @@ export interface Camera {
 export const CREATURE_CAM_ZOOM_DEFAULT = 48;
 /** Play / editor zoom-out floor (half the previous 20 so the course fits). */
 export const CREATURE_CAM_ZOOM_MIN = 10;
-/** Screen gap from the framing bottom to the ground horizon. */
-export const GROUND_SCREEN_PAD_PX = 10;
+/**
+ * Screen gap from the framing bottom to the ground horizon.
+ * Keeps the 22 px distance ruler (plus a small gutter) below ground-level
+ * scenery instead of laying it over the creature and course.
+ */
+export const GROUND_SCREEN_PAD_PX = 30;
+/** Vertical screen position used once a followed creature climbs above view. */
+export const FOLLOW_FOCUS_SCREEN_FRACTION = 0.42;
+/** Hard top margin retained during unusually fast launch-pad acceleration. */
+export const FOLLOW_FOCUS_TOP_MARGIN_FRACTION = 0.12;
 
 /**
  * Environment Studio default — 5× wider framing than the creature builder
@@ -57,6 +65,37 @@ export function camYForGroundAtBottom(
   const h = framingHeight(canvasH, insetBottom);
   const pad = Math.max(0, Math.min(padPx, h / 2 - 1));
   return (h / 2 - pad) / Math.max(1e-6, zoom);
+}
+
+/**
+ * Preserve the ground-level composition while the creature is low, then lift
+ * the camera enough to keep a climbing or airborne creature in frame.
+ */
+export function camYForVerticalFollow(
+  canvasH: number,
+  zoom: number,
+  focusY: number,
+  insetBottom = 0,
+): number {
+  const h = framingHeight(canvasH, insetBottom);
+  const safeZoom = Math.max(1e-6, zoom);
+  const groundY = camYForGroundAtBottom(canvasH, zoom, insetBottom);
+  const focusYAtFollowLine =
+    focusY - (0.5 - FOLLOW_FOCUS_SCREEN_FRACTION) * h / safeZoom;
+  return Math.max(groundY, focusYAtFollowLine);
+}
+
+/** Lowest camera Y that keeps the followed point below the top safety margin. */
+export function minCamYForVisibleFocus(
+  canvasH: number,
+  zoom: number,
+  focusY: number,
+  insetBottom = 0,
+): number {
+  const h = framingHeight(canvasH, insetBottom);
+  return focusY -
+    (0.5 - FOLLOW_FOCUS_TOP_MARGIN_FRACTION) * h /
+      Math.max(1e-6, zoom);
 }
 
 export function worldToScreen(

@@ -35,17 +35,23 @@ function previewDesign(design: CreatureDesign): unknown {
       isLance: j.isLance,
       isHitTarget: j.isHitTarget,
       hitValue: j.hitValue,
+      isGuideRing: j.isGuideRing,
+      guideRingMode: j.guideRingMode,
     })),
     bones: design.bones.map((b) => ({
       id: b.id,
       startJointId: b.startJointId,
       endJointId: b.endJointId,
       rigid: b.rigid,
+      slidesThroughJointIds: b.slidesThroughJointIds,
+      slidesThroughJointId: b.slidesThroughJointId,
     })),
     muscles: design.muscles.map((m) => ({
       id: m.id,
       startBoneId: m.startBoneId,
       endBoneId: m.endBoneId,
+      startAnchor: m.startAnchor,
+      endAnchor: m.endAnchor,
     })),
   };
 }

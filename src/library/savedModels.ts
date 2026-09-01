@@ -1,6 +1,7 @@
 /**
  * D5 — Saved models hub + continue-training transfer.
  */
+import { clampPhaseClockHz } from '../brain/constants';
 import type { Genome, NetworkShape, TaskId } from '../brain/types';
 import type { MorphGenes } from '../creature/morphGenes';
 import { morphFingerprint } from '../creature/morphGenes';
@@ -59,6 +60,11 @@ export interface SavedModel {
   joustingMeta?: JoustingModelMeta;
   /** Jousting keeps its marked body beside the brain for exact resolution. */
   joustingDesign?: CreatureDesign;
+  /**
+   * Phase-clock rhythm (Hz) the brain was trained with.
+   * Restored into Train → Rhythm on load so obs 10–11 match training.
+   */
+  phaseClockHz?: number;
 }
 
 export function encodeWeights(weights: Float32Array): string {
@@ -133,6 +139,7 @@ type SaveModelOpts = {
   danceMeta?: DanceCurriculumMeta;
   boxingMeta?: BoxingModelMeta;
   joustingMeta?: JoustingModelMeta;
+  phaseClockHz?: number;
 };
 
 function buildSavedModel(opts: SaveModelOpts, id: string): SavedModel {
@@ -158,6 +165,9 @@ function buildSavedModel(opts: SaveModelOpts, id: string): SavedModel {
     ...(opts.task === 'boxing' ? { boxingDesign: cloneDesign(opts.design) } : {}),
     ...(opts.joustingMeta ? { joustingMeta: { ...opts.joustingMeta } } : {}),
     ...(opts.task === 'jousting' ? { joustingDesign: cloneDesign(opts.design) } : {}),
+    ...(typeof opts.phaseClockHz === 'number' && Number.isFinite(opts.phaseClockHz)
+      ? { phaseClockHz: clampPhaseClockHz(opts.phaseClockHz) }
+      : {}),
   };
 }
 

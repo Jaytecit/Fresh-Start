@@ -1,5 +1,12 @@
 import type { ReactNode } from 'react';
 import { clampCourseMarker } from '../brain/courseMarkers';
+import {
+  defaultScoreRegion,
+} from '../brain/scoreRegions';
+import {
+  SCORE_REGION_MAX_RATE,
+  SCORE_REGION_MIN_RATE,
+} from '../brain/constants';
 import { courseGateSummary } from '../env/courseAuthoring';
 import {
   clampLaunchPadApex,
@@ -27,6 +34,8 @@ import type {
   EnvironmentDesign,
   EnvCourseMarker,
   EnvObstacle,
+  EnvScoreRegion,
+  ScoreRegionKind,
 } from '../env/types';
 
 interface Props {
@@ -39,6 +48,7 @@ interface Props {
   onSelect: (sel: EnvSelectionList) => void;
   onPatchMarker: (id: string, patch: Partial<EnvCourseMarker>) => void;
   onPatchObstacle: (id: string, patch: Partial<EnvObstacle>) => void;
+  onPatchRegion: (id: string, patch: Partial<EnvScoreRegion>) => void;
   onDeleteSelected: () => void;
   onDuplicateSelected?: () => void;
   onRotateSelected?: () => void;
@@ -94,6 +104,7 @@ export function WorldDock({
   onSelect,
   onPatchMarker,
   onPatchObstacle,
+  onPatchRegion,
   onDeleteSelected,
   onDuplicateSelected,
   onRotateSelected,
@@ -129,6 +140,11 @@ export function WorldDock({
   const selectedObstacle =
     primary?.kind === 'obstacle'
       ? environment.obstacles.find((o) => o.id === primary.id) ?? null
+      : null;
+  const regions = environment.regions ?? [];
+  const selectedRegion =
+    primary?.kind === 'region'
+      ? regions.find((r) => r.id === primary.id) ?? null
       : null;
 
   if (collapsed) {
@@ -249,9 +265,13 @@ export function WorldDock({
                 title={
                   t === 'penalty'
                     ? 'Penalty zone — fitness drains while inside'
+                    : t === 'hazard'
+                      ? 'Hazard zone — one-time fitness loss on first touch'
                     : t === 'landing'
                       ? 'Landing zone — heavy once bonus after airborne (foot touch)'
-                      : 'Reward zone — one-time bonus on first touch'
+                      : t === 'bonus'
+                        ? 'Bonus zone — fitness builds while inside'
+                        : 'Reward zone — one-time bonus on first touch'
                 }
               >
                 + {t}
@@ -306,8 +326,8 @@ export function WorldDock({
         <p className="hint muted">
           Ramp: drag start→end (snaps flush to ground / object edges). Other
           tools: click to place · drag to move · handles resize · Alt/Space pan ·
-          Del remove (spawn resets to origin). Penalty = time in zone; reward =
-          touch once; landing = heavy touch after airtime. Markers = start /
+          Del remove (spawn resets to origin). Penalty/bonus = per second;
+          hazard/reward = once; landing = once after airtime. Markers = start /
           checkpoint / finish course gates.
         </p>
 
@@ -344,6 +364,117 @@ export function WorldDock({
             </div>
           )}
       </div>
+
+      {isFeatureEnabled('scoreRegions') && (
+        <div className="dock-col">
+          <h3 className="subhead">Score zones</h3>
+          <p className="hint muted">
+            {regions.length} placed. Use small values for shaping; reserve large
+            rewards for completing the actual task.
+          </p>
+          {regions.length > 0 && (
+            <div className="button-row wrap marker-list">
+              {regions.map((r, index) => (
+                <button
+                  key={r.id}
+                  type="button"
+                  className={selectedRegion?.id === r.id ? 'active' : ''}
+                  onClick={() => {
+                    onToolChange('select');
+                    onSelect([{ kind: 'region', id: r.id }]);
+                  }}
+                  title={`${r.kind}: ${r.rate}${r.kind === 'penalty' || r.kind === 'bonus' ? '/s' : ' once'}`}
+                >
+                  {index + 1}. {r.kind}
+                </button>
+              ))}
+            </div>
+          )}
+          {selectedRegion && (
+            <div className="marker-inspector">
+              <label className="field-row">
+                <span>Type</span>
+                <select
+                  value={selectedRegion.kind}
+                  onChange={(e) => {
+                    const kind = e.target.value as ScoreRegionKind;
+                    onPatchRegion(selectedRegion.id, {
+                      kind,
+                      rate: defaultScoreRegion(kind).rate,
+                    });
+                  }}
+                >
+                  <option value="penalty">Penalty / second</option>
+                  <option value="hazard">Hazard once</option>
+                  <option value="reward">Reward once</option>
+                  <option value="bonus">Bonus / second</option>
+                  <option value="landing">Landing after airtime</option>
+                </select>
+              </label>
+              <label className="field-row">
+                <span>
+                  {selectedRegion.kind === 'penalty' ||
+                  selectedRegion.kind === 'bonus'
+                    ? 'Points / s'
+                    : 'Points once'}
+                </span>
+                <input
+                  type="number"
+                  min={SCORE_REGION_MIN_RATE}
+                  max={SCORE_REGION_MAX_RATE}
+                  step={0.25}
+                  value={selectedRegion.rate}
+                  onChange={(e) =>
+                    onPatchRegion(selectedRegion.id, {
+                      rate: Number(e.target.value),
+                    })
+                  }
+                />
+              </label>
+              {(
+                [
+                  ['X', 'x'],
+                  ['Y', 'y'],
+                  ['W', 'w'],
+                  ['H', 'h'],
+                ] as const
+              ).map(([label, key]) => (
+                <label className="field-row" key={key}>
+                  <span>{label}</span>
+                  <input
+                    type="number"
+                    min={key === 'w' || key === 'h' ? 0.12 : undefined}
+                    step={0.1}
+                    value={selectedRegion[key]}
+                    onChange={(e) =>
+                      onPatchRegion(selectedRegion.id, {
+                        [key]: Number(e.target.value),
+                      })
+                    }
+                  />
+                </label>
+              ))}
+              <div className="button-row wrap" style={{ marginTop: '0.35rem' }}>
+                {[0.5, 1, 3, 5, 10, 25].map((rate) => (
+                  <button
+                    key={rate}
+                    type="button"
+                    className={selectedRegion.rate === rate ? 'active' : ''}
+                    onClick={() => onPatchRegion(selectedRegion.id, { rate })}
+                  >
+                    {rate}
+                  </button>
+                ))}
+              </div>
+              <p className="hint muted" style={{ marginTop: '0.35rem' }}>
+                Range {SCORE_REGION_MIN_RATE}–{SCORE_REGION_MAX_RATE}. Duplicate
+                the zone to build a route or layer signals; each once-zone fires
+                independently.
+              </p>
+            </div>
+          )}
+        </div>
+      )}
 
       {isFeatureEnabled('courseMarkers') && (
         <div className="dock-col">

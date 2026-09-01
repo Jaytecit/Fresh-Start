@@ -36,12 +36,13 @@ function buildSampleModelJson(): string {
   const shape = makeShape(design.muscles.length);
   const weights = randomWeights(shape, createRng(42));
   return exportModelJson({
-    name: 'TriangleWalkerT',
+    name: 'TriangleWalkerT · 2.5 Hz',
     task: 'run',
     shape,
     weights,
     fitness: 12.34,
     design,
+    phaseClockHz: 2.5,
   });
 }
 
@@ -63,6 +64,11 @@ function testSerializeUnchanged(): void {
   assert(
     original.value.fitness === reimported.value.fitness,
     'fitness preserved',
+  );
+  assert(
+    original.value.phaseClockHz === 2.5 &&
+      reimported.value.phaseClockHz === 2.5,
+    'phaseClockHz preserved through share validate',
   );
   assert(
     original.value.shape.weightCount === reimported.value.shape.weightCount,

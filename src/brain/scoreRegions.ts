@@ -1,6 +1,7 @@
 /**
  * C2.9 — score-only AABB regions (no Rapier).
- * Penalty: time-in-zone. Reward: touch-once. Landing: touch-once after airborne.
+ * Penalty/bonus: time-in-zone. Hazard/reward: touch-once.
+ * Landing: touch-once after airborne.
  */
 import {
   OBSTACLE_MAX_SIZE,
@@ -12,6 +13,8 @@ import type { EnvironmentDesign, EnvScoreRegion, ScoreRegionKind } from '../env/
 import {
   LANDING_MIN_AIR_TIME,
   SCORE_REGION_DEFAULT_H,
+  SCORE_REGION_DEFAULT_BONUS_RATE,
+  SCORE_REGION_DEFAULT_HAZARD_RATE,
   SCORE_REGION_DEFAULT_LANDING_H,
   SCORE_REGION_DEFAULT_LANDING_RATE,
   SCORE_REGION_DEFAULT_LANDING_W,
@@ -23,13 +26,13 @@ import {
 } from './constants';
 
 export interface ScoreRegionAccum {
-  /** Accumulated penalty magnitude (≥ 0). */
+  /** Accumulated penalty-zone time + one-shot hazard magnitude (≥ 0). */
   penalty: number;
-  /** Accumulated reward magnitude (≥ 0) from `reward` regions. */
+  /** Accumulated bonus-zone time + one-shot `reward` magnitude (≥ 0). */
   reward: number;
   /** Accumulated landing magnitude (≥ 0) from `landing` regions. */
   landingReward: number;
-  /** Reward / landing region ids already granted this episode. */
+  /** Hazard / reward / landing region ids already granted this episode. */
   touchedRewardIds: Set<string>;
 }
 
@@ -95,7 +98,11 @@ export function defaultScoreRegion(kind: ScoreRegionKind): EnvScoreRegion {
     rate:
       kind === 'penalty'
         ? SCORE_REGION_DEFAULT_PENALTY_RATE
-        : SCORE_REGION_DEFAULT_REWARD_RATE,
+        : kind === 'hazard'
+          ? SCORE_REGION_DEFAULT_HAZARD_RATE
+          : kind === 'bonus'
+            ? SCORE_REGION_DEFAULT_BONUS_RATE
+            : SCORE_REGION_DEFAULT_REWARD_RATE,
   };
 }
 
@@ -145,7 +152,7 @@ export function jointOverlapsRegion(
 
 /**
  * Advance region accumulators for one fixed-dt step.
- * Penalty accrues every overlapping step; reward/landing grant once per id.
+ * Penalty/bonus accrue every overlapping step; hazard/reward/landing grant once.
  * Landing requires `airTime >= LANDING_MIN_AIR_TIME`.
  */
 export function updateScoreRegionAccum(
@@ -168,6 +175,10 @@ export function updateScoreRegionAccum(
       penalty += r.rate * dt;
       continue;
     }
+    if (r.kind === 'bonus') {
+      reward += r.rate * dt;
+      continue;
+    }
     if (touched.has(r.id)) continue;
     if (r.kind === 'landing' && !canLand) continue;
     if (touched === state.touchedRewardIds) {
@@ -175,6 +186,7 @@ export function updateScoreRegionAccum(
     }
     touched.add(r.id);
     if (r.kind === 'landing') landingReward += r.rate;
+    else if (r.kind === 'hazard') penalty += r.rate;
     else reward += r.rate;
   }
   if (

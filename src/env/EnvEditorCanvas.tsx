@@ -1,6 +1,5 @@
 import { useEffect, useRef } from 'react';
 import type { CreatureDesign } from '../creature/types';
-import { PRESETS } from '../creature/presets';
 import { ENV_EDITOR_GRID, snapToGrid } from '../editor/grid';
 import { paintCreatureWorldGhost } from '../library/creaturePreviewPaint';
 import { isFeatureEnabled } from '../port/featureFlags';
@@ -344,16 +343,18 @@ export function EnvEditorCanvas({
         referenceDesignRef.current &&
         referenceDesignRef.current.joints.length > 0
           ? referenceDesignRef.current
-          : PRESETS[0];
-      const spawn = resolveSpawn(env);
-      paintCreatureWorldGhost(
-        ctx,
-        ghostDesign,
-        spawn.x,
-        spawn.y,
-        (wx, wy) => worldToScreen(cam, w, h, wx, wy),
-        cam.zoom,
-      );
+          : null;
+      if (ghostDesign) {
+        const spawn = resolveSpawn(env);
+        paintCreatureWorldGhost(
+          ctx,
+          ghostDesign,
+          spawn.x,
+          spawn.y,
+          (wx, wy) => worldToScreen(cam, w, h, wx, wy),
+          cam.zoom,
+        );
+      }
 
       // Multi-select outlines (non-primary).
       for (const item of selected) {

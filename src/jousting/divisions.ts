@@ -1,6 +1,7 @@
 import { countDesignActuatorChannels } from '../brain/driveGroups';
 import {
   isRigidBoneDef,
+  jointIsMotorWheel,
   type CreatureDesign,
   type JointDef,
 } from '../creature/types';
@@ -90,7 +91,7 @@ export function computeJoustingMetrics(design: CreatureDesign): JoustingMetrics 
   for (const joint of design.joints) {
     totalMass += jointMass(design, joint);
     if (joint.isFoot) feet++;
-    if (joint.isWheel) wheels++;
+    if (jointIsMotorWheel(joint)) wheels++;
     const lance = jointIsLance(joint);
     const target = jointIsJoustTarget(joint, explicitTargets);
     if (lance) lances++;
@@ -157,7 +158,7 @@ function commonReasons(
       "The rider's head (Hit Target) must be the highest point on the creature.",
     );
   }
-  if (m.wheels > 0) reasons.push('Wheels are not permitted.');
+  if (m.wheels > 0) reasons.push('Motor wheels are not permitted.');
   if (m.aeroArea > 0.05) reasons.push('Aero surfaces are not permitted.');
   if (m.conflictingMarks > 0) {
     reasons.push('A lance cannot also be a foot, scored target, or rider head.');

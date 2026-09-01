@@ -39,6 +39,7 @@ function extrapolateAgent(agent: AgentSnapshot, dt: number): AgentSnapshot {
     ...j,
     x: j.x + j.vx * dt,
     y: j.y + j.vy * dt,
+    angle: j.angle + j.omega * dt,
   }));
   const jointById = new Map(joints.map((j) => [j.id, j]));
   return {

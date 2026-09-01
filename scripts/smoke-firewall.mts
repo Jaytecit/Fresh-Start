@@ -50,9 +50,19 @@ function assertMuscleThirdLaw(): void {
     const force = { x: 0, y: 0 };
     return {
       translation: () => ({ x, y }),
+      rotation: () => 0,
       linvel: () => ({ x: vx, y: vy }),
+      angvel: () => 0,
       wakeUp: () => undefined,
       addForce: (f: { x: number; y: number }) => {
+        force.x += f.x;
+        force.y += f.y;
+        forces.push({ id, x: f.x, y: f.y });
+      },
+      addForceAtPoint: (
+        f: { x: number; y: number },
+        _p: { x: number; y: number },
+      ) => {
         force.x += f.x;
         force.y += f.y;
         forces.push({ id, x: f.x, y: f.y });
@@ -67,15 +77,17 @@ function assertMuscleThirdLaw(): void {
     id: 1,
     startBone: a as unknown as RuntimeMuscle['startBone'],
     endBone: b as unknown as RuntimeMuscle['endBone'],
+    startLocalY: 0,
+    endLocalY: 0,
     restLength: 1.5,
     strength: MUSCLE_MAX_FORCE,
     canExpand: true,
   };
 
   applyMuscleForces([muscle], [0.5]);
-  assert(forces.length === 2, 'expected two addForce calls');
-  const sumX = forces[0].x + forces[1].x;
-  const sumY = forces[0].y + forces[1].y;
+  assert(forces.length === 2, 'expected two addForceAtPoint calls');
+  const sumX = forces[0]!.x + forces[1]!.x;
+  const sumY = forces[0]!.y + forces[1]!.y;
   assert(Math.abs(sumX) < 1e-9 && Math.abs(sumY) < 1e-9, `muscle forces not equal-opposite (sum=${sumX},${sumY})`);
   console.log('muscle third-law OK');
 }

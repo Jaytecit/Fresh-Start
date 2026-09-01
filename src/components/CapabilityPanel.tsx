@@ -79,7 +79,12 @@ export function CapabilityPanel({ design, defaultOpen = false }: Props) {
             Jousting: {traits.lanceCount} lances · {traits.joustTargetCount} targets
           </li>
         )}
-        <li>Wheels: {traits.wheelCount}</li>
+        <li>
+          Wheels: {traits.wheelCount}
+          {traits.freeWheelCount > 0 || traits.motorWheelCount > 0
+            ? ` · ${traits.motorWheelCount} motor · ${traits.freeWheelCount} free`
+            : ''}
+        </li>
         <li>
           <HelpTip tip="Aero parts on bones: wing (flap lift), glider (sail), or parachute (drag). Specialist Fly goals match each type.">
             <span>

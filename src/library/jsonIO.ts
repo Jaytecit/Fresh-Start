@@ -5,7 +5,7 @@ import { cloneAppearance } from '../appearance/types';
 import type { NetworkShape, TaskId } from '../brain/types';
 import { BOXING_OBS_PACK_VERSION } from '../brain/boxingObs';
 import { JOUST_OBS_PACK_VERSION } from '../brain/joustObs';
-import { cloneDesign, type CreatureDesign } from '../creature/types';
+import { cloneDesign, isFixedGuideHalfBone, normalizeMuscleAnchor, type CreatureDesign } from '../creature/types';
 import { isAeroType } from '../editor/aeroValidation';
 import { clampTerrain } from '../env/terrainMath';
 import { clampAuthoredCurriculum } from '../env/courseCurriculum';
@@ -40,6 +40,7 @@ import {
   type DanceCurriculumMeta,
   type JoustingModelMeta,
 } from './savedModels';
+import { clampPhaseClockHz } from '../brain/constants';
 
 export type JsonResult<T> =
   | { ok: true; value: T }
@@ -63,6 +64,8 @@ export interface ModelExport {
   danceMeta?: DanceCurriculumMeta;
   boxingMeta?: BoxingModelMeta;
   joustingMeta?: JoustingModelMeta;
+  /** Phase-clock rhythm (Hz) used during training. */
+  phaseClockHz?: number;
 }
 
 export interface EnvironmentExport {
@@ -83,6 +86,7 @@ const TASK_IDS: ReadonlySet<string> = new Set([
   'flight_height',
   'flight_distance',
   'rough',
+  'roll',
   'sprint',
   'speed',
   'stay',
@@ -164,6 +168,7 @@ export function exportModelJson(opts: {
   danceMeta?: DanceCurriculumMeta;
   boxingMeta?: BoxingModelMeta;
   joustingMeta?: JoustingModelMeta;
+  phaseClockHz?: number;
 }): string {
   const payload: ModelExport = {
     kind: 'freshstart-model',
@@ -177,6 +182,9 @@ export function exportModelJson(opts: {
     ...(opts.danceMeta ? { danceMeta: { ...opts.danceMeta } } : {}),
     ...(opts.boxingMeta ? { boxingMeta: { ...opts.boxingMeta } } : {}),
     ...(opts.joustingMeta ? { joustingMeta: { ...opts.joustingMeta } } : {}),
+    ...(typeof opts.phaseClockHz === 'number' && Number.isFinite(opts.phaseClockHz)
+      ? { phaseClockHz: clampPhaseClockHz(opts.phaseClockHz) }
+      : {}),
   };
   return JSON.stringify(payload, null, 2);
 }
@@ -191,6 +199,7 @@ export function importModelJson(raw: string): JsonResult<{
   danceMeta?: DanceCurriculumMeta;
   boxingMeta?: BoxingModelMeta;
   joustingMeta?: JoustingModelMeta;
+  phaseClockHz?: number;
 }> {
   try {
     const data = JSON.parse(raw) as Partial<ModelExport>;
@@ -266,6 +275,9 @@ export function importModelJson(raw: string): JsonResult<{
         ...(data.danceMeta ? { danceMeta: { ...data.danceMeta } } : {}),
         ...(data.boxingMeta ? { boxingMeta: { ...data.boxingMeta } } : {}),
         ...(data.joustingMeta ? { joustingMeta: { ...data.joustingMeta } } : {}),
+        ...(typeof data.phaseClockHz === 'number' && Number.isFinite(data.phaseClockHz)
+          ? { phaseClockHz: clampPhaseClockHz(data.phaseClockHz) }
+          : {}),
       },
     };
   } catch (err) {
@@ -307,10 +319,44 @@ export function importCreatureJson(raw: string): JsonResult<CreatureDesign> {
       ok: true,
       value: {
         name: design.name || 'Imported',
-        joints: design.joints.map((j) => ({ ...j })),
+        joints: design.joints.map((j) => {
+          const next = { ...j };
+          if (next.isGuideRing !== true) {
+            delete next.isGuideRing;
+            delete next.guideRingMode;
+          } else if (next.guideRingMode !== 'fixed') {
+            delete next.guideRingMode;
+          }
+          if (next.isWheel !== true) {
+            delete next.isWheel;
+            delete next.wheelDrive;
+            delete next.motorStrength;
+          } else if (next.wheelDrive === 'free') {
+            next.wheelDrive = 'free';
+            delete next.motorStrength;
+          } else {
+            delete next.wheelDrive;
+          }
+          return next;
+        }),
         bones: design.bones.map((b) => {
           const next = { ...b };
           if (next.rigid !== true) delete next.rigid;
+          const ringIds = [
+            ...(Array.isArray(next.slidesThroughJointIds)
+              ? next.slidesThroughJointIds
+              : []),
+            ...(typeof next.slidesThroughJointId === 'number' &&
+            Number.isFinite(next.slidesThroughJointId)
+              ? [next.slidesThroughJointId]
+              : []),
+          ].filter((id) => typeof id === 'number' && Number.isFinite(id));
+          delete next.slidesThroughJointId;
+          if (ringIds.length > 0) {
+            next.slidesThroughJointIds = [...new Set(ringIds)];
+          } else {
+            delete next.slidesThroughJointIds;
+          }
           if (next.aeroType !== undefined && !isAeroType(next.aeroType)) {
             delete next.aeroType;
           }
@@ -318,18 +364,34 @@ export function importCreatureJson(raw: string): JsonResult<CreatureDesign> {
             delete next.aeroArea;
             delete next.aeroType;
           }
-          // Rigid struts cannot host aero.
+          // Rigid struts cannot host aero or slide through a guide.
           if (next.rigid === true) {
             delete next.aeroArea;
             delete next.aeroType;
+            delete next.slidesThroughJointIds;
+            delete next.slidesThroughJointId;
           }
           return next;
         }),
-        muscles: design.muscles.map((m) => ({ ...m })).filter((m) => {
+        muscles: design.muscles
+          .map((m) => {
+            const next = { ...m };
+            const sa = normalizeMuscleAnchor(next.startAnchor);
+            const ea = normalizeMuscleAnchor(next.endAnchor);
+            if (sa === 0.5) delete next.startAnchor;
+            else next.startAnchor = sa;
+            if (ea === 0.5) delete next.endAnchor;
+            else next.endAnchor = ea;
+            return next;
+          })
+          .filter((m) => {
           const a = design.bones.find((b) => b.id === m.startBoneId);
           const b = design.bones.find((bb) => bb.id === m.endBoneId);
-          // Drop muscles that target rigid struts (invalid after G8).
-          if (a?.rigid === true || b?.rigid === true) return false;
+          // Drop muscles that target rigid struts / fixed-guide halves.
+          if (!a || !b) return false;
+          if (a.rigid === true || b.rigid === true) return false;
+          if (isFixedGuideHalfBone(design, a) || isFixedGuideHalfBone(design, b))
+            return false;
           return true;
         }),
         appearance: cloneAppearance(design.appearance),

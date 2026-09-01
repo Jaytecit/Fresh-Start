@@ -13,7 +13,7 @@
  * - Ramp proximity fallback when thin slabs miss Rapier contact pairs
  */
 import type { EnvTerrain, ObstacleKind } from '../env/types';
-import { sampleTerrainHeight } from '../env/terrainMath';
+import { sampleTerrainGrade, sampleTerrainHeight } from '../env/terrainMath';
 import {
   ANTI_SCOOT,
   ANTI_SCOOT_MAX,
@@ -23,6 +23,7 @@ import {
   SURFACE_ANTI_ROLL,
   SURFACE_STANCE_STICK,
   SURFACE_TANGENT_BRAKE,
+  TERRAIN_GRADE_SCALE,
 } from './constants';
 import type { ObstacleHandle, ObstacleVisual } from './obstacles';
 import type { SpawnedCreature } from './spawn';
@@ -107,7 +108,13 @@ function applySurfacePurchase(
   }
 }
 
-type ObsInfo = { kind: ObstacleKind; rot: number };
+type ObsInfo = {
+  kind: ObstacleKind;
+  x: number;
+  y: number;
+  hy: number;
+  rot: number;
+};
 
 function obstacleInfoByHandle(
   obstacles: ObstacleHandle | null,
@@ -117,7 +124,13 @@ function obstacleInfoByHandle(
   for (let i = 0; i < obstacles.bodies.length; i++) {
     const v = obstacles.visuals[i];
     if (!v) continue;
-    map.set(obstacles.bodies[i]!.handle, { kind: v.kind, rot: v.rot });
+    map.set(obstacles.bodies[i]!.handle, {
+      kind: v.kind,
+      x: v.x,
+      y: v.y,
+      hy: v.hy,
+      rot: v.rot,
+    });
   }
   return map;
 }
@@ -135,7 +148,13 @@ function touchingWorldSurface(
 ): ObstacleTouch {
   const out: ObstacleTouch = { any: false, ramp: false, surfaceRot: 0 };
   for (let i = 0; i < body.numColliders(); i++) {
-    world.contactPairsWith(body.collider(i), (other) => {
+    const own = body.collider(i);
+    world.contactPairsWith(own, (other) => {
+      let active = false;
+      world.contactPair(own, other, (manifold) => {
+        if (manifold.numContacts() > 0) active = true;
+      });
+      if (!active) return;
       if (other.shapeType() === RAPIER.ShapeType.HalfSpace) {
         out.any = true;
         if (!out.ramp) out.surfaceRot = 0;
@@ -145,6 +164,17 @@ function touchingWorldSurface(
       if (!parent) return;
       const info = infoByHandle.get(parent.handle);
       if (!info) return;
+      const t = body.translation();
+      const dx = t.x - info.x;
+      const dy = t.y - info.y;
+      const c = Math.cos(info.rot);
+      const s = Math.sin(info.rot);
+      const localY = -dx * s + dy * c;
+      // Anti-Scoot is a plant assist, not a generic collision brake. Reject
+      // side/underside contacts (notably stair risers and walls), which used to
+      // pin any contacting joint and make the whole creature appear stuck.
+      const supportFacingUp = c > 0.08;
+      if (!supportFacingUp || localY < info.hy - PLANT_SLIDE_Y) return;
       out.any = true;
       if (info.kind === 'ramp') {
         out.ramp = true;
@@ -238,33 +268,37 @@ export function applyPlantSlideBrake(
   const infoByHandle =
     world && obstacles ? obstacleInfoByHandle(obstacles) : new Map();
 
-  const marked = creature.joints.filter((j) => j.isFoot && !j.isWheel);
-  const footTargets =
-    marked.length > 0
-      ? marked
-      : creature.joints.filter((j) => !j.isWheel);
+  // Anti-Scoot is an authored foot aid. Guessing "all non-wheels" when feet
+  // are unmarked turns chassis, wings, heads, and hull contact into a brake.
+  // Unmarked legacy bodies retain their physical friction but receive no
+  // artificial purchase until the user marks the intended contact points.
+  const footTargets = creature.joints.filter((j) => j.isFoot && !j.isWheel);
 
   for (const j of footTargets) {
     const t = j.body.translation();
+    const plantBand = Math.min(PLANT_SLIDE_Y, j.radius + 0.04);
     const onTerrain =
       terrain != null &&
-      t.y - sampleTerrainHeight(terrain, t.x) < PLANT_SLIDE_Y;
+      t.y - sampleTerrainHeight(terrain, t.x) < plantBand;
     const touch = resolveSurfaceTouch(
       world,
       j.body,
       infoByHandle,
       obstacles,
-      PLANT_SLIDE_Y,
+      plantBand,
     );
     if (touch.ramp) {
       applySurfacePurchase(j.body, scale, touch.surfaceRot, forwardX);
       continue;
     }
     if (!onTerrain && !touch.any) continue;
+    const terrainRot = onTerrain
+      ? Math.atan(sampleTerrainGrade(terrain, t.x) * TERRAIN_GRADE_SCALE)
+      : 0;
     applySurfacePurchase(
       j.body,
       scale,
-      touch.any ? touch.surfaceRot : 0,
+      touch.any ? touch.surfaceRot : terrainRot,
       forwardX,
     );
   }

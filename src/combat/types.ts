@@ -22,7 +22,7 @@ export function parseCombatCornerKey(raw: string): CombatCornerValue | null {
   }
   if (raw.startsWith('house:')) {
     const id = raw.slice('house:'.length);
-    if (id === 'dummy' || id === 'boxobot-v2t' || id === 'joustbot') {
+    if (id === 'dummy' || id === 'joustbot') {
       return { kind: 'house', id };
     }
   }

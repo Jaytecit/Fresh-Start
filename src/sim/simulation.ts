@@ -101,7 +101,7 @@ import type {
   NetworkShape,
   TaskId,
 } from '../brain/types';
-import { isFlightTask, isMotorTask } from '../brain/types';
+import { isFlightTask, isMotorTask, isRollTask } from '../brain/types';
 import { CLEAR_BAR_HEIGHT } from '../brain/constants';
 import type { AudioBands } from '../audio/audioAnalysis';
 import type { AeroType, CreatureDesign } from '../creature/types';
@@ -132,6 +132,7 @@ import {
 import { clampCombatRounds } from '../combat/format';
 import { raceEligibility, type RaceDivisionId } from '../race/divisions';
 import {
+  boxingTrainSpawnX,
   computeBoxingTrainingFitness,
   createBoxingBehaviorMetrics,
   DEFAULT_BOXING_PRIORITIES,
@@ -205,7 +206,6 @@ import {
   ANGULAR_DAMPING,
   ANTI_SCOOT,
   BOXING_MATCH_SECONDS,
-  BOXING_SPAWN_X,
   BOXING_TRAIN_PAIR_GAP,
   JOUST_AFTERMATH_SECONDS,
   JOUST_MAX_SECONDS,
@@ -317,6 +317,10 @@ export interface AgentSnapshot {
     radius: number;
     vx: number;
     vy: number;
+    /** Rigid-body rotation (rad); used for wheel spin marks. */
+    angle: number;
+    /** Angular velocity (rad/s); visual pose smoothing only. */
+    omega: number;
     isWheel?: boolean;
     isGlove?: boolean;
     isLance?: boolean;
@@ -971,6 +975,8 @@ function agentFromCreature(
       radius: j.radius,
       vx: v.x,
       vy: v.y,
+      angle: j.body.rotation(),
+      omega: j.body.angvel(),
       isWheel: j.isWheel,
       isGlove: j.isGlove,
       isLance: j.isLance,
@@ -1026,6 +1032,10 @@ function resetCreatureForces(creature: SpawnedCreature): void {
   for (const j of creature.joints) {
     j.body.resetForces(true);
     j.body.resetTorques(true);
+  }
+  for (const c of creature.guideCarriages ?? []) {
+    c.resetForces(true);
+    c.resetTorques(true);
   }
 }
 
@@ -1132,7 +1142,10 @@ function applyExtraForces(
   if (isFeatureEnabled('motorWheels')) {
     const fields = design ?? {
       muscles: [] as CreatureDesign['muscles'],
-      joints: creature.joints.map((j) => ({ isWheel: j.isWheel })),
+      joints: creature.joints.map((j) => ({
+        isWheel: j.isWheel,
+        wheelDrive: j.wheelDrive,
+      })),
     };
     applyMotorTorques(
       creature,
@@ -1599,7 +1612,23 @@ export class Simulation {
   private snapshotObstacles(): ObstacleVisual[] {
     const authored = this.envObstacles?.visuals ?? [];
     const course = this.course?.visuals ?? [];
-    return course.length === 0 ? authored : authored.concat(course);
+    if (authored.length === 0) return course;
+    if (course.length === 0) return authored;
+    return authored.concat(course);
+  }
+
+  /** Authored and task-owned cuboids as one contact/sensing surface set. */
+  private activeObstacles(): ObstacleHandle | null {
+    if (!this.envObstacles) return this.course;
+    if (!this.course) return this.envObstacles;
+    const authoredBodies = this.envObstacles?.bodies ?? [];
+    const authoredVisuals = this.envObstacles?.visuals ?? [];
+    const courseBodies = this.course?.bodies ?? [];
+    const courseVisuals = this.course?.visuals ?? [];
+    return {
+      bodies: authoredBodies.concat(courseBodies),
+      visuals: authoredVisuals.concat(courseVisuals),
+    };
   }
 
   /** Active terrain for obs / plant / fall (course preferred over studio). */
@@ -1617,7 +1646,11 @@ export class Simulation {
     if (!this.world) return;
     this.syncEnvironmentGeometry();
     // Course spawn depends on whether the new env already has a world.
-    if (!this.live) this.syncCourseForTask(this.task);
+    // Skip while any live GA is running — React env effects must not rebuild
+    // courses mid-spar (boxing/joust live are not `this.live`).
+    if (!this.live && !this.boxingLive && !this.joustingLive) {
+      this.syncCourseForTask(this.task);
+    }
   }
 
   getEnvironment(): EnvironmentDesign {
@@ -1696,17 +1729,21 @@ export class Simulation {
   private observationContext(): ObservationContext {
     const timeSec = this.time;
     const phaseClockHz = this.phaseClockHz;
+    const obstacles = this.snapshotObstacles();
+    const tower = this.envTower?.visuals ?? [];
+    const surfaces = tower.length > 0 ? [...obstacles, ...tower] : obstacles;
+    const common = { timeSec, phaseClockHz, world: this.world, surfaces };
     if (this.roughCourse?.design) {
-      return { terrain: this.roughCourse.design, timeSec, phaseClockHz };
+      return { terrain: this.roughCourse.design, ...common };
     }
     if (
       isFeatureEnabled('terrainHeightfield') &&
       this.environment.terrain &&
       this.environment.terrain.samples.length >= 2
     ) {
-      return { terrain: this.environment.terrain, timeSec, phaseClockHz };
+      return { terrain: this.environment.terrain, ...common };
     }
-    return { terrain: undefined, timeSec, phaseClockHz };
+    return { terrain: undefined, ...common };
   }
 
   private skillObsContext(episodeTime: number): ObservationContext {
@@ -2144,12 +2181,13 @@ export class Simulation {
       cloneDesign(a.design),
       mirrorBoxingDesign(b.design),
     ];
+    const pairHalfGap = boxingTrainSpawnX(matchDesigns[0], matchDesigns[1]);
     const probes: BoxingProbeSet[] = [];
     for (let i = 0; i < 2; i++) {
       const entry = entries[i];
       const memberDesign = matchDesigns[i];
       const creature = this.spawnCreatureWithGrip(memberDesign, {
-        x: i === 0 ? -BOXING_SPAWN_X : BOXING_SPAWN_X,
+        x: spawn.x + (i === 0 ? -pairHalfGap : pairHalfGap),
         y: spawn.y,
       });
       enableBoxingOpponentContact(creature, i as BoxingOwner);
@@ -2552,11 +2590,12 @@ export class Simulation {
     ];
     const entries: [BoxingMatchEntry, BoxingMatchEntry] = [a, b];
     const probes: BoxingProbeSet[] = [];
+    const pairHalfGap = boxingTrainSpawnX(matchDesigns[0]!, matchDesigns[1]!);
     for (let i = 0; i < 2; i++) {
       const entry = entries[i]!;
       const memberDesign = matchDesigns[i]!;
       const creature = this.spawnCreatureWithGrip(memberDesign, {
-        x: i === 0 ? -BOXING_SPAWN_X : BOXING_SPAWN_X,
+        x: spawn.x + (i === 0 ? -pairHalfGap : pairHalfGap),
         y: spawn.y,
       });
       enableBoxingOpponentContact(creature, i as BoxingOwner);
@@ -3406,6 +3445,7 @@ export class Simulation {
     const skipPlantBrake =
       isFlightTask(this.task) ||
       isMotorTask(this.task) ||
+      isRollTask(this.task) ||
       (this.discoArenaFeel &&
         this.driveMode === 'brain' &&
         this.brainShape?.inputCount === DANCE_OBS_COUNT);
@@ -3414,7 +3454,7 @@ export class Simulation {
         this.creature,
         this.activeTerrain(),
         this.world,
-        this.envObstacles,
+        this.activeObstacles(),
         this.antiScoot,
       );
     }
@@ -3496,7 +3536,13 @@ export class Simulation {
     const markers = activeCourseMarkers(this.environment);
 
     if (!watch.fell) {
-      const fall = updateFallState(this.creature, watch.fallTime, dt, terrain);
+      const fall = updateFallState(
+        this.creature,
+        watch.fallTime,
+        dt,
+        terrain,
+        this.observationContext().surfaces,
+      );
       watch.fallTime = fall.fallTime;
       if (fall.fell) watch.fell = true;
     }
@@ -3510,8 +3556,12 @@ export class Simulation {
         this.creature,
         watch.planted,
         terrain,
+        this.observationContext().surfaces,
       );
-      watch.uprightSum += instantUprightQuality(this.creature);
+      watch.uprightSum += instantUprightQuality(
+        this.creature,
+        this.observationContext(),
+      );
       watch.uprightSteps++;
       watch.peakSpeed = Math.max(watch.peakSpeed, avgJointVelX(this.creature));
     }
@@ -3525,6 +3575,7 @@ export class Simulation {
       watch.impactSpeed,
       watch.airborneTravel,
       watch.prevAvgX,
+      this.observationContext(),
     );
     watch.peakHeight = track.peakHeight;
     watch.airTime = track.airTime;
@@ -3613,12 +3664,12 @@ export class Simulation {
           skipAero: isLaunchBoosting(this.launchCooldownFor(dancer.creature)),
         },
       );
-      if (!isFlightTask(this.task) && !isMotorTask(this.task)) {
+      if (!isFlightTask(this.task) && !isMotorTask(this.task) && !isRollTask(this.task)) {
         applyPlantSlideBrake(
           dancer.creature,
           this.activeTerrain(),
           this.world,
-          this.envObstacles,
+          this.activeObstacles(),
           this.antiScoot,
         );
       }
@@ -3728,7 +3779,7 @@ export class Simulation {
         member.creature,
         terrain,
         this.world,
-        this.envObstacles,
+        this.activeObstacles(),
         this.antiScoot,
         i === 0 ? 1 : -1,
       );
@@ -3888,18 +3939,19 @@ export class Simulation {
       this.obsBuf = new Float32Array(BOXING_OBS_COUNT);
     }
 
+    const pairHalfGap = boxingTrainSpawnX(live.design, live.opponentDesign);
     for (let i = 0; i < count; i++) {
       const genomeIndex = start + i;
       const genome = live.population[genomeIndex]!;
-      const centerX = i * BOXING_TRAIN_PAIR_GAP;
+      const centerX = spawn.x + i * BOXING_TRAIN_PAIR_GAP;
       const traineeDesign = cloneDesign(live.design);
       const sparringDesign = mirrorBoxingDesign(live.opponentDesign);
       const traineeCreature = this.spawnCreatureWithGrip(traineeDesign, {
-        x: centerX - BOXING_SPAWN_X,
+        x: centerX - pairHalfGap,
         y: spawn.y,
       });
       const sparringCreature = this.spawnCreatureWithGrip(sparringDesign, {
-        x: centerX + BOXING_SPAWN_X,
+        x: centerX + pairHalfGap,
         y: spawn.y,
       });
       enableBoxingOpponentContact(traineeCreature, 0);
@@ -4047,7 +4099,7 @@ export class Simulation {
           member.creature,
           terrain,
           this.world,
-          this.envObstacles,
+          this.activeObstacles(),
           this.antiScoot,
           forwardX,
         );
@@ -4337,7 +4389,7 @@ export class Simulation {
         member.creature,
         terrain,
         this.world,
-        this.envObstacles,
+        this.activeObstacles(),
         this.antiScoot,
         i === 0 ? 1 : -1,
       );
@@ -4556,7 +4608,7 @@ export class Simulation {
           member.creature,
           terrain,
           this.world,
-          this.envObstacles,
+          this.activeObstacles(),
           this.antiScoot,
           forwardX,
         );
@@ -4851,6 +4903,7 @@ export class Simulation {
         member.fallTime,
         dt,
         this.activeTerrain(),
+        this.observationContext().surfaces,
       );
       member.fallTime = fall.fallTime;
       if (fall.fell) member.fell = true;
@@ -4865,14 +4918,18 @@ export class Simulation {
     this.h2h.episodeT += dt;
 
     const terrain = this.activeTerrain();
-    if (!isFlightTask(this.h2h.task) && !isMotorTask(this.h2h.task)) {
+    if (
+      !isFlightTask(this.h2h.task) &&
+      !isMotorTask(this.h2h.task) &&
+      !isRollTask(this.h2h.task)
+    ) {
       for (const member of this.cohort) {
         if (!member.fell && !member.landed) {
           applyPlantSlideBrake(
             member.creature,
             terrain,
             this.world,
-            this.envObstacles,
+            this.activeObstacles(),
             this.antiScoot,
           );
         }
@@ -4896,8 +4953,12 @@ export class Simulation {
           member.creature,
           member.planted,
           terrain,
+          this.observationContext().surfaces,
         );
-        member.uprightSum += instantUprightQuality(member.creature);
+        member.uprightSum += instantUprightQuality(
+          member.creature,
+          this.observationContext(),
+        );
         member.uprightSteps++;
         member.peakSpeed = Math.max(
           member.peakSpeed,
@@ -4914,6 +4975,7 @@ export class Simulation {
         member.impactSpeed,
         member.airborneTravel,
         member.prevAvgX,
+        this.observationContext(),
       );
       member.peakHeight = track.peakHeight;
       member.airTime = track.airTime;
@@ -5058,6 +5120,7 @@ export class Simulation {
         member.fallTime,
         dt,
         this.activeTerrain(),
+        this.observationContext().surfaces,
       );
       member.fallTime = fall.fallTime;
       if (fall.fell) member.fell = true;
@@ -5072,14 +5135,18 @@ export class Simulation {
     this.live.episodeT += dt;
 
     const terrain = this.activeTerrain();
-    if (!isFlightTask(this.live.task) && !isMotorTask(this.live.task)) {
+    if (
+      !isFlightTask(this.live.task) &&
+      !isMotorTask(this.live.task) &&
+      !isRollTask(this.live.task)
+    ) {
       for (const member of this.cohort) {
         if (!member.fell && !member.landed) {
           applyPlantSlideBrake(
             member.creature,
             terrain,
             this.world,
-            this.envObstacles,
+            this.activeObstacles(),
             this.antiScoot,
           );
         }
@@ -5101,7 +5168,7 @@ export class Simulation {
           member.stall,
           this.world,
           member.creature,
-          this.envObstacles,
+          this.activeObstacles(),
           {
             episodeT: this.live!.episodeT,
             startX: member.startX,
@@ -5115,8 +5182,12 @@ export class Simulation {
           member.creature,
           member.planted,
           terrain,
+          this.observationContext().surfaces,
         );
-        member.uprightSum += instantUprightQuality(member.creature);
+        member.uprightSum += instantUprightQuality(
+          member.creature,
+          this.observationContext(),
+        );
         member.uprightSteps++;
         member.peakSpeed = Math.max(
           member.peakSpeed,
@@ -5133,6 +5204,7 @@ export class Simulation {
         member.impactSpeed,
         member.airborneTravel,
         member.prevAvgX,
+        this.observationContext(),
       );
       member.peakHeight = track.peakHeight;
       member.airTime = track.airTime;
@@ -5207,6 +5279,7 @@ export class Simulation {
       );
       result.fitness = applyGoalPriorities(result.fitness, {
         distance: result.distance,
+        peakSpeed: result.peakSpeed,
         uprightQuality: result.uprightQuality,
         fell: result.fell,
         priorities: live.priorities,
@@ -5233,7 +5306,7 @@ export class Simulation {
             member.stall,
             this.world,
             member.creature,
-            this.envObstacles,
+            this.activeObstacles(),
             {
               episodeT: live.episodeT,
               startX: member.startX,
@@ -5460,6 +5533,14 @@ export class Simulation {
 
   private tickBrainSingle(dt: number): void {
     if (!this.creature || !this.brainShape || !this.brainWeights) return;
+    // Boxing / joust packs need an opponent — never fill loco-only obs into a
+    // combat-sized brain (that looks like “still the Run task” with no partner).
+    if (
+      this.brainShape.inputCount === BOXING_OBS_COUNT ||
+      this.brainShape.inputCount === JOUST_OBS_COUNT
+    ) {
+      return;
+    }
     if (this.hidBuf.length < this.brainShape.hiddenCount) {
       this.hidBuf = new Float32Array(this.brainShape.hiddenCount);
     }

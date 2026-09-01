@@ -1,7 +1,6 @@
 import { useEffect, useRef } from 'react';
 import type { CreatureDesign } from '../creature/types';
 import { paintCreaturePreview } from '../library/creaturePreviewPaint';
-
 interface Props {
   design: CreatureDesign;
   width?: number;

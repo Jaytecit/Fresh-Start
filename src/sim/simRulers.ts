@@ -40,6 +40,7 @@ export function drawSimAxisRulers(
   const worldTop = cam.y + fh / (2 * cam.zoom);
 
   const leftPad = 36;
+  // Camera framing reserves enough space below y=0 for this entire strip.
   const bottomY = fh - 2;
   const barH = 22;
   const barW = 34;

@@ -31,7 +31,13 @@ import {
   clearDriveGroup,
   updateBone,
   updateJoint,
+  updateMuscle,
 } from "../editor/editOps";
+import {
+  MUSCLE_ANCHOR_SITES,
+  normalizeMuscleAnchor,
+  slidingGuideRingIds,
+} from "../creature/types";
 import {
   AERO_TYPES,
   aeroTypeLabel,
@@ -85,6 +91,10 @@ export interface CreatureBuilderInspectProps {
   setClothDraftStiffness: (n: number) => void;
   boneRigid: boolean;
   setBoneRigid: (v: boolean) => void;
+  boneGuide: boolean;
+  setBoneGuide: (v: boolean) => void;
+  boneGuideFixed: boolean;
+  setBoneGuideFixed: (v: boolean) => void;
   undo: () => void;
   undoCount: number;
   clearDesign: () => void;
@@ -139,6 +149,10 @@ export function CreatureBuilderToolsExtras(props: CreatureBuilderInspectProps) {
     setSelection,
     boneRigid,
     setBoneRigid,
+    boneGuide,
+    setBoneGuide,
+    boneGuideFixed,
+    setBoneGuideFixed,
     undo,
     undoCount,
     clearDesign,
@@ -243,11 +257,49 @@ export function CreatureBuilderToolsExtras(props: CreatureBuilderInspectProps) {
                   <input
                     type="checkbox"
                     checked={boneRigid}
-                    onChange={(e) => setBoneRigid(e.target.checked)}
+                    onChange={(e) => {
+                      const on = e.target.checked;
+                      setBoneRigid(on);
+                      if (on) setBoneGuide(false);
+                    }}
                     disabled={editPhysics}
                   />
                   Solid strut
                 </label>
+              )}
+              {isFeatureEnabled("guideRingBones") && tool === "bone" && (
+                <>
+                  <label
+                    className="toggle-row"
+                    title="Guide ring: midpoint bearing joint + two halves. Draw a bone through the ring to make it slide."
+                  >
+                    <input
+                      type="checkbox"
+                      checked={boneGuide}
+                      onChange={(e) => {
+                        const on = e.target.checked;
+                        setBoneGuide(on);
+                        if (on) setBoneRigid(false);
+                      }}
+                      disabled={editPhysics}
+                    />
+                    Guide ring
+                  </label>
+                  {boneGuide && (
+                    <label
+                      className="toggle-row"
+                      title="Fixed: halves are rigid struts (solid bar). Hinge: halves can fold at the ring."
+                    >
+                      <input
+                        type="checkbox"
+                        checked={boneGuideFixed}
+                        onChange={(e) => setBoneGuideFixed(e.target.checked)}
+                        disabled={editPhysics}
+                      />
+                      Fixed guide (no fold)
+                    </label>
+                  )}
+                </>
               )}
               <div className="button-row" style={{ marginTop: "0.45rem" }}>
                 <button
@@ -275,11 +327,15 @@ export function CreatureBuilderToolsExtras(props: CreatureBuilderInspectProps) {
                     ? "Drag empty space to box-select · Shift-click add · Ctrl+A all · Ctrl+D copy · Ctrl+M mirror · handles scale/rotate · Delete removes."
                     : "Click a joint, bone, muscle, or body part · drag joints/parts · corner handles resize parts.")}
                 {tool === "bone" &&
-                  (boneRigid && isFeatureEnabled("rigidStruts")
-                    ? "Left-drag joint→joint to draw a solid strut (rigid frame)."
-                    : "Left-drag joint→joint to draw a hinge bone.")}
+                  (boneGuide && isFeatureEnabled("guideRingBones")
+                    ? boneGuideFixed
+                      ? "Left-drag joint→joint to draw a fixed guide (rigid halves + midspan ring)."
+                      : "Left-drag joint→joint to draw a hinge guide (folding halves + midspan ring)."
+                    : boneRigid && isFeatureEnabled("rigidStruts")
+                      ? "Left-drag joint→joint to draw a solid strut (rigid frame)."
+                      : "Left-drag joint→joint to draw a hinge bone (auto-slides through any guide rings it crosses).")}
                 {tool === "muscle" &&
-                  "Left-drag hinge-bone→hinge-bone to draw a muscle (not struts)."}
+                  "Left-drag hinge-bone→hinge-bone; snap to 1/4 · center · 3/4 attachment sites."}
                 {tool === "cloth" &&
                   "Click joints one at a time to pin fabric · Create covering when 2+ pins are set."}
               </p>
@@ -554,6 +610,12 @@ export function CreatureBuilderInspector(props: CreatureBuilderInspectProps) {
                     (j) => j.id === selection.ids[0],
                   );
                   if (!joint) return null;
+                  const halvesHaveMuscle = design.bones.some(
+                    (b) =>
+                      (b.startJointId === joint.id ||
+                        b.endJointId === joint.id) &&
+                      boneHasMuscle(design, b.id),
+                  );
                   return (
                     <div className="inspector">
                       <h3 className="subhead">Joint {joint.id}</h3>
@@ -608,6 +670,56 @@ export function CreatureBuilderInspector(props: CreatureBuilderInspectProps) {
                         />
                         Mark as foot
                       </label>
+                      {isFeatureEnabled("guideRingBones") && (
+                        <>
+                          <label
+                            className="toggle-row"
+                            title="Guide ring: linear bearing that through-bones can slide through."
+                          >
+                            <input
+                              type="checkbox"
+                              checked={!!joint.isGuideRing}
+                              onChange={() =>
+                                commitDesign(
+                                  updateJoint(design, joint.id, {
+                                    isGuideRing: !joint.isGuideRing,
+                                    guideRingMode: joint.isGuideRing
+                                      ? undefined
+                                      : joint.guideRingMode,
+                                  }),
+                                )
+                              }
+                            />
+                            Guide ring
+                          </label>
+                          {!!joint.isGuideRing && (
+                            <label
+                              className="toggle-row"
+                              title={
+                                halvesHaveMuscle
+                                  ? "Remove muscles from guide halves before locking fixed."
+                                  : "Fixed: halves are rigid struts. Hinge: halves can fold."
+                              }
+                            >
+                              <input
+                                type="checkbox"
+                                checked={joint.guideRingMode === "fixed"}
+                                disabled={editPhysics || halvesHaveMuscle}
+                                onChange={(e) =>
+                                  commitDesign(
+                                    updateJoint(design, joint.id, {
+                                      guideRingMode: e.target.checked
+                                        ? "fixed"
+                                        : "hinge",
+                                    }),
+                                  )
+                                }
+                              />
+                              Fixed (no fold)
+                            </label>
+                          )}
+                        </>
+                      )}
                       <label className="toggle-row">
                         <input
                           type="checkbox"
@@ -748,6 +860,9 @@ export function CreatureBuilderInspector(props: CreatureBuilderInspectProps) {
                             commitDesign(
                               updateJoint(design, joint.id, {
                                 isWheel: !joint.isWheel,
+                                wheelDrive: joint.isWheel
+                                  ? undefined
+                                  : 'motor',
                                 motorStrength: joint.isWheel
                                   ? undefined
                                   : (joint.motorStrength ?? 36),
@@ -755,9 +870,36 @@ export function CreatureBuilderInspector(props: CreatureBuilderInspectProps) {
                             )
                           }
                         />
-                        Wheel / motor
+                        Wheel
                       </label>
-                      {joint.isWheel && (
+                      {joint.isWheel && isFeatureEnabled('freeWheels') && (
+                        <label className="slider-row">
+                          <span>Drive</span>
+                          <select
+                            value={
+                              joint.wheelDrive === 'free' ? 'free' : 'motor'
+                            }
+                            onChange={(e) => {
+                              const mode = e.target.value as 'motor' | 'free';
+                              commitDesign(
+                                updateJoint(design, joint.id, {
+                                  wheelDrive: mode,
+                                  motorStrength:
+                                    mode === 'free'
+                                      ? undefined
+                                      : (joint.motorStrength ?? 36),
+                                }),
+                              );
+                            }}
+                            title="Motor wheels get brain torque. Free wheels roll from body motion and friction only."
+                          >
+                            <option value="motor">Motor</option>
+                            <option value="free">Free (friction)</option>
+                          </select>
+                        </label>
+                      )}
+                      {joint.isWheel &&
+                        joint.wheelDrive !== 'free' && (
                         <label className="slider-row">
                           <span>Torque</span>
                           <input
@@ -861,6 +1003,46 @@ export function CreatureBuilderInspector(props: CreatureBuilderInspectProps) {
                           />
                           Solid strut
                         </label>
+                      )}
+                      {isFeatureEnabled("guideRingBones") && !isStrut && (
+                        <div className="inspector-block">
+                          <h4 className="subhead">Slide through rings</h4>
+                          <p className="hint muted">
+                            One bone can pass through multiple colinear guide
+                            rings (axle through bearings).
+                          </p>
+                          {design.joints
+                            .filter((j) => j.isGuideRing)
+                            .filter(
+                              (j) =>
+                                j.id !== bone.startJointId &&
+                                j.id !== bone.endJointId,
+                            )
+                            .map((j) => {
+                              const rings = slidingGuideRingIds(bone);
+                              const on = rings.includes(j.id);
+                              return (
+                                <label key={j.id} className="toggle-row">
+                                  <input
+                                    type="checkbox"
+                                    checked={on}
+                                    disabled={editPhysics}
+                                    onChange={() => {
+                                      const next = on
+                                        ? rings.filter((id) => id !== j.id)
+                                        : [...rings, j.id];
+                                      commitDesign(
+                                        updateBone(design, bone.id, {
+                                          slidesThroughJointIds: next,
+                                        }),
+                                      );
+                                    }}
+                                  />
+                                  Ring {j.id}
+                                </label>
+                              );
+                            })}
+                        </div>
                       )}
                       {isStrut ? (
                         <p className="hint muted">
@@ -1279,6 +1461,54 @@ export function CreatureBuilderInspector(props: CreatureBuilderInspectProps) {
                   return (
                     <div className="inspector">
                       <h3 className="subhead">Muscle {muscle.id}</h3>
+                      <label className="slider-row">
+                        <span>Start site</span>
+                        <select
+                          value={normalizeMuscleAnchor(muscle.startAnchor)}
+                          disabled={editPhysics}
+                          onChange={(e) =>
+                            commitDesign(
+                              updateMuscle(design, muscle.id, {
+                                startAnchor: Number(e.target.value),
+                              }),
+                            )
+                          }
+                        >
+                          {MUSCLE_ANCHOR_SITES.map((t) => (
+                            <option key={t} value={t}>
+                              {t === 0.25
+                                ? "1/4"
+                                : t === 0.75
+                                  ? "3/4"
+                                  : "Center"}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="slider-row">
+                        <span>End site</span>
+                        <select
+                          value={normalizeMuscleAnchor(muscle.endAnchor)}
+                          disabled={editPhysics}
+                          onChange={(e) =>
+                            commitDesign(
+                              updateMuscle(design, muscle.id, {
+                                endAnchor: Number(e.target.value),
+                              }),
+                            )
+                          }
+                        >
+                          {MUSCLE_ANCHOR_SITES.map((t) => (
+                            <option key={t} value={t}>
+                              {t === 0.25
+                                ? "1/4"
+                                : t === 0.75
+                                  ? "3/4"
+                                  : "Center"}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
                       <p className="hint muted">
                         {g !== undefined
                           ? `Shared brain channel G${g}`

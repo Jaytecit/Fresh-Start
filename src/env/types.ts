@@ -1,7 +1,7 @@
 /**
  * F4 / C2 — Environment design schema.
  * Obstacles: `staticObstacles` (G1 / C2.1). Terrain: `terrainHeightfield` (G3 / C2.3).
- * Tower: `launchTower` (C2.4). Score regions: C2.9 (penalty/reward AABBs, score-only).
+ * Tower: `launchTower` (C2.4). Score regions: C2.9 (reward/penalty AABBs, score-only).
  * Course markers: C2.10 (start/finish/checkpoint, score-only).
  * Spawn: creature offset for train/play.
  */
@@ -55,13 +55,21 @@ export function isObstacleKind(value: string): value is ObstacleKind {
 
 /**
  * C2.9 — score-only AABB (no Rapier).
- * Penalty: time-in-zone. Reward: touch-once. Landing: touch-once after airborne.
+ * Penalty/bonus: time-in-zone. Hazard/reward: touch-once.
+ * Landing: touch-once after airborne.
  */
-export type ScoreRegionKind = 'penalty' | 'reward' | 'landing';
+export type ScoreRegionKind =
+  | 'penalty'
+  | 'hazard'
+  | 'reward'
+  | 'bonus'
+  | 'landing';
 
 export const SCORE_REGION_KINDS: ScoreRegionKind[] = [
   'penalty',
+  'hazard',
   'reward',
+  'bonus',
   'landing',
 ];
 
@@ -77,8 +85,8 @@ export interface EnvScoreRegion {
   /** Radians; omitted → axis-aligned. */
   rot?: number;
   /**
-   * Magnitude (≥ 0). Penalty: fitness / second while overlapping.
-   * Reward: flat fitness bonus on first touch.
+   * Magnitude (≥ 0). Penalty/bonus: fitness per second while overlapping.
+   * Hazard/reward/landing: flat fitness delta on first valid touch.
    */
   rate: number;
 }

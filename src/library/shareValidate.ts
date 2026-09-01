@@ -43,6 +43,7 @@ export type ShareValidateResult =
         fitness: number;
         design: CreatureDesign;
         danceMeta?: DanceCurriculumMeta;
+        phaseClockHz?: number;
       };
     }
   | { ok: false; code: ShareValidateErrorCode; error: string };
@@ -220,6 +221,7 @@ export function validateSharePayload(raw: string): ShareValidateResult {
     fitness: number;
     design: CreatureDesign;
     danceMeta?: DanceCurriculumMeta;
+    phaseClockHz?: number;
   }> = importModelJson(raw);
 
   if (!imported.ok) {
@@ -254,6 +256,9 @@ export function validateSharePayload(raw: string): ShareValidateResult {
     design: imported.value.design,
     ...(imported.value.danceMeta
       ? { danceMeta: { ...imported.value.danceMeta } }
+      : {}),
+    ...(typeof imported.value.phaseClockHz === 'number'
+      ? { phaseClockHz: imported.value.phaseClockHz }
       : {}),
   };
 
