@@ -10,6 +10,8 @@ import type { SecretGoalDiscovery } from '../secrets/progress';
 
 interface Props {
   discoveries: SecretGoalDiscovery[];
+  pendingCount: number;
+  onRetry: () => void;
 }
 
 function flavorClass(flavor: SecretGoalFlavor): string {
@@ -26,7 +28,7 @@ function flavorLabel(flavor: SecretGoalFlavor): string {
 }
 
 /** B11 / E5.5 — full-bleed Trophy Room (no sidebar / canvas). */
-export function TrophyCabinet({ discoveries }: Props) {
+export function TrophyCabinet({ discoveries, pendingCount, onRetry }: Props) {
   const [category, setCategory] = useState<SecretGoalCategory | 'all'>('all');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const found = useMemo(
@@ -75,10 +77,15 @@ export function TrophyCabinet({ discoveries }: Props) {
         </div>
       </header>
 
-      <div className="trophy-filters trophy-room-filters" role="tablist">
+      {pendingCount > 0 && <div className="studio-notice" role="status">
+        <p>{pendingCount === 1 ? 'One trophy is' : `${pendingCount} trophies are`} in this session only. Keep this tab open until the cabinet saves.</p>
+        <button type="button" onClick={onRetry}>Retry saving trophies</button>
+      </div>}
+      <div className="trophy-filters trophy-room-filters" role="group" aria-label="Trophy shelves">
         <button
           type="button"
           className={category === 'all' ? 'active' : undefined}
+          aria-pressed={category === 'all'}
           onClick={() => setCategory('all')}
         >
           All ({n}/{total})
@@ -93,6 +100,7 @@ export function TrophyCabinet({ discoveries }: Props) {
               key={cat}
               type="button"
               className={category === cat ? 'active' : undefined}
+              aria-pressed={category === cat}
               onClick={() => setCategory(cat)}
             >
               {categoryLabel(cat)} ({catFound}/{catTotal})

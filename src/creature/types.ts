@@ -1,7 +1,7 @@
 import {
   cloneAppearance,
   type AppearanceRig,
-} from '../appearance/types';
+} from '../appearance/types.js';
 
 export interface JointDef {
   id: number;
@@ -294,7 +294,12 @@ export function cloneDesign(design: CreatureDesign): CreatureDesign {
   return {
     name: design.name,
     joints: design.joints.map((j) => ({ ...j })),
-    bones: design.bones.map((b) => ({ ...b })),
+    bones: design.bones.map((b) => ({
+      ...b,
+      ...(b.slidesThroughJointIds
+        ? { slidesThroughJointIds: [...b.slidesThroughJointIds] }
+        : {}),
+    })),
     muscles: design.muscles.map((m) => ({ ...m })),
     appearance: cloneAppearance(design.appearance),
     ...(design.footMass !== undefined ? { footMass: design.footMass } : {}),

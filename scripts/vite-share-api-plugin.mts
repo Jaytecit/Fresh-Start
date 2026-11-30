@@ -6,24 +6,25 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import type { Plugin } from 'vite';
 import {
-  galleryEntryFromShareSummary,
   listCatalogFs,
   writeCatalogFs,
 } from '../src/library/catalogStoreFs.ts';
-import { createShareId, isValidShareId } from '../src/library/shareIds.ts';
+import { isValidShareId } from '../src/library/shareIds.ts';
+import { parseSharePostBody } from '../api/_lib/catalog.ts';
+import { publishShare } from '../api/_lib/publish.ts';
 import {
   GALLERY_MAX_ENTRIES,
   SHARE_MAX_JSON_BYTES,
 } from '../src/library/shareLimits.ts';
 import {
   renderSharePageHtml,
-  sharePageStateFromModel,
-} from '../src/library/sharePageHtml.ts';
+  SHARE_PAGE_CSP,
+} from '../api/_lib/sharePageHtml.ts';
 import {
   readShareFs,
   writeShareFs,
 } from '../src/library/shareStoreFs.ts';
-import { validateSharePayload } from '../src/library/shareValidate.ts';
+import { summarizeShareModel, validateSharePayload } from '../src/library/shareValidate.ts';
 
 function shareDir(root: string): string {
   return join(root, '.data', 'shares');
@@ -63,35 +64,6 @@ function originFromReq(req: IncomingMessage): string {
   return `${proto}://${host}`;
 }
 
-function parseSharePostBody(raw: string): {
-  modelRaw: string;
-  listPublic: boolean;
-} | null {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return null;
-  }
-  if (
-    parsed &&
-    typeof parsed === 'object' &&
-    !Array.isArray(parsed) &&
-    'model' in (parsed as object)
-  ) {
-    const wrap = parsed as { model: unknown; listPublic?: unknown };
-    if (wrap.model == null) return null;
-    const modelRaw =
-      typeof wrap.model === 'string'
-        ? wrap.model
-        : JSON.stringify(wrap.model);
-    return {
-      modelRaw,
-      listPublic: wrap.listPublic === true,
-    };
-  }
-  return { modelRaw: raw, listPublic: false };
-}
 
 export function solemnShareApiPlugin(projectRoot: string): Plugin {
   const dir = shareDir(projectRoot);
@@ -136,32 +108,11 @@ export function solemnShareApiPlugin(projectRoot: string): Plugin {
               error: 'The creature could not be shared.',
             });
           }
-          const id = createShareId();
-          await writeShareFs(dir, id, validated.raw);
-          if (parsed.listPublic) {
-            const m = validated.model;
-            await writeCatalogFs(
-              catalog,
-              galleryEntryFromShareSummary(id, {
-                name: m.name,
-                task: m.task,
-                fitness: m.fitness,
-                joints: m.design.joints.length,
-                bones: m.design.bones.length,
-                muscles: m.design.muscles.length,
-                inputCount: m.shape.inputCount,
-                hiddenCount: m.shape.hiddenCount,
-                outputCount: m.shape.outputCount,
-                version: m.version,
-              }),
-            );
-          }
-          const origin = originFromReq(req);
-          return sendJson(res, 201, {
-            id,
-            url: `${origin}/share/${id}`,
-            listed: parsed.listPublic,
+          const receipt = await publishShare(validated, parsed, {
+            saveModel: (id, model) => writeShareFs(dir, id, model),
+            listModel: entry => writeCatalogFs(catalog, entry),
           });
+          return sendJson(res, 201, { ...receipt, url: `${originFromReq(req)}/share/${receipt.id}` });
         }
 
         const apiMatch = pathname.match(/^\/api\/share\/([A-Za-z0-9_-]+)$/);
@@ -194,6 +145,8 @@ export function solemnShareApiPlugin(projectRoot: string): Plugin {
         if (pageMatch && (req.method === 'GET' || req.method === 'HEAD')) {
           const id = pageMatch[1]!;
           const origin = originFromReq(req);
+          res.setHeader('Content-Security-Policy', SHARE_PAGE_CSP);
+          res.setHeader('X-Content-Type-Options', 'nosniff');
           if (!isValidShareId(id)) {
             const html = renderSharePageHtml({
               origin,
@@ -235,7 +188,7 @@ export function solemnShareApiPlugin(projectRoot: string): Plugin {
           const html = renderSharePageHtml({
             origin,
             id,
-            state: sharePageStateFromModel(id, validated.model),
+            state: { kind: 'ok', summary: summarizeShareModel(id, validated.model) },
           });
           res.statusCode = 200;
           res.setHeader('Content-Type', 'text/html; charset=utf-8');

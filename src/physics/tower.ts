@@ -6,11 +6,8 @@ import type { EnvTower } from '../env/types';
 import {
   GROUND_RESTITUTION,
   TOWER_DECK_THICKNESS,
-  TOWER_MAX_BASE_W,
-  TOWER_MAX_HEIGHT,
-  TOWER_MIN_BASE_W,
-  TOWER_MIN_HEIGHT,
   TOWER_STEM_WIDTH_RATIO,
+  TOWER_MIN_HEIGHT,
   WORLD_GRIP,
 } from './constants';
 import { clampWorldGrip, groundCollisionGroups, RAPIER } from './world';
@@ -29,25 +26,8 @@ export interface TowerHandle {
   visuals: TowerCuboidVisual[];
 }
 
-export function clampTower(tower: EnvTower): EnvTower {
-  const x = Number.isFinite(tower.x) ? tower.x : 0;
-  const baseW = Math.min(
-    TOWER_MAX_BASE_W,
-    Math.max(
-      TOWER_MIN_BASE_W,
-      Math.abs(Number.isFinite(tower.baseW) ? tower.baseW : TOWER_MIN_BASE_W),
-    ),
-  );
-  const height = Math.min(
-    TOWER_MAX_HEIGHT,
-    Math.max(
-      TOWER_MIN_HEIGHT,
-      Math.abs(Number.isFinite(tower.height) ? tower.height : TOWER_MIN_HEIGHT),
-    ),
-  );
-  return { x, baseW, height };
-}
-
+export { clampTower } from '../env/types.js';
+import { clampTower } from '../env/types.js';
 export function defaultTower(): EnvTower {
   return clampTower({ x: 0, baseW: 17.5, height: 20 });
 }

@@ -2,6 +2,7 @@
  * L7 smoke: eligibility, opponent-only Rapier lance probes, scorecard, solids.
  */
 import assert from 'node:assert/strict';
+import { flatGroundEnv } from '../src/env/types.ts';
 import { JOUSTBOT } from '../src/creature/joustBot.ts';
 import { raceEligibility } from '../src/race/divisions.ts';
 import { DART_STRIDER, MOTOR_CART, SIMPLE_HOPPER } from '../src/creature/presets.ts';
@@ -434,6 +435,7 @@ function assertModelJson(): void {
     weights,
     fitness: 1,
     design: JOUSTBOT,
+    environment: flatGroundEnv(),
     joustingMeta: { ruleVersion: 1, obsPackVersion: 2, brainHz: 30 },
   });
   const parsed = importModelJson(json);

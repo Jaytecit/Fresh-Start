@@ -104,7 +104,7 @@ export function moveCheckpointOrder(
   checkpointId: string,
   delta: -1 | 1,
 ): EnvironmentDesign {
-  const next = cloneEnvironment(env);
+  const next = renumberCheckpoints(env);
   const cps = orderedCheckpoints(next.markers ?? []);
   const idx = cps.findIndex((m) => m.id === checkpointId);
   if (idx < 0) return next;
@@ -123,6 +123,10 @@ export function moveCheckpointOrder(
 }
 
 /** Re-number checkpoint orders 0..n-1 in current sorted order. */
+export function checkpointOrderNeedsRepair(env: EnvironmentDesign): boolean {
+  return orderedCheckpoints(env.markers ?? []).some((marker, index) => marker.order !== index);
+}
+
 export function renumberCheckpoints(env: EnvironmentDesign): EnvironmentDesign {
   const next = cloneEnvironment(env);
   const cps = orderedCheckpoints(next.markers ?? []);
@@ -156,8 +160,8 @@ export function buildCurriculumFromMarkers(
     stages.push({
       id: cp.id || newId('stage'),
       label: `Reach CP${i + 1}`,
-      finishAt: i,
-      maxCheckpointOrder: i - 1,
+      finishAt: cp.order ?? i,
+      maxCheckpointOrder: i ? (cps[i - 1].order ?? i - 1) : -1,
       threshold: defaultThreshold(i),
     });
   });
@@ -165,11 +169,31 @@ export function buildCurriculumFromMarkers(
     id: finish.id || newId('full'),
     label: cps.length > 0 ? 'Full course' : 'Reach finish',
     finishAt: 'finish',
-    maxCheckpointOrder: cps.length > 0 ? cps.length - 1 : -1,
+    maxCheckpointOrder: cps.at(-1)?.order ?? -1,
     threshold: defaultThreshold(stages.length),
   });
 
   return { stages };
+}
+
+/** Keep marker-generated lessons aligned when gates are edited. Custom lessons keep their own targets. */
+export function reconcileMarkerStages(before: EnvironmentDesign, next: EnvironmentDesign): EnvironmentDesign {
+  const stages = before.curriculum?.stages;
+  if (!stages?.length || !next.curriculum || JSON.stringify(next.curriculum.stages) !== JSON.stringify(stages)) return next;
+  const oldGates = (before.markers ?? []).filter(m => m.kind !== 'start');
+  if (!stages.every(stage => oldGates.some(gate => gate.id === stage.id))) return next;
+  const order = (env: EnvironmentDesign) => (env.markers ?? []).filter(m => m.kind !== 'start')
+    .map(m => [m.id, m.kind, m.order]);
+  if (JSON.stringify(order(before)) === JSON.stringify(order(next))) return next;
+  if (!next.markers?.some(m => m.kind === 'finish')) return clearAuthoredCurriculum(next);
+  const generated = buildCurriculumFromMarkers(next);
+  if (!generated) return next;
+  generated.stages = generated.stages.map(stage => {
+    const saved = stages.find(s => s.id === stage.id);
+    if (!saved) return stage;
+    return { ...saved, ...stage, threshold: saved.threshold, label: /^Reach CP\d+$/.test(saved.label) ? stage.label : saved.label };
+  });
+  return { ...next, curriculum: generated };
 }
 
 export function clearAuthoredCurriculum(

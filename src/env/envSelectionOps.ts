@@ -6,11 +6,18 @@ import { clampCourseMarker } from '../brain/courseMarkers';
 import { clampScoreRegion } from '../brain/scoreRegions';
 import {
   markerFootprint,
+  moveMarker,
+  moveObstacle,
+  moveRegion,
+  moveSpawn,
+  moveTower,
   obstacleFootprint,
   regionFootprint,
   towerFootprint,
   type Footprint,
 } from './envEditOps';
+import { renumberCheckpoints } from './courseAuthoring';
+import { resolveSpawn } from './types';
 import type { EnvSelection } from './envSelection';
 import type {
   EnvironmentDesign,
@@ -360,7 +367,15 @@ export function moveSelection(
   dx: number,
   dy: number,
 ): EnvironmentDesign {
-  return applyTransform(env, items, 0, false, dx, dy, false).env;
+  const keys = new Set(items.map(selectionKey));
+  return {
+    ...env,
+    obstacles: env.obstacles.map(o => keys.has(`obstacle:${o.id}`) ? moveObstacle(o, dx, dy) : o),
+    regions: env.regions?.map(r => keys.has(`region:${r.id}`) ? moveRegion(r, dx, dy) : r),
+    markers: env.markers?.map(m => keys.has(`marker:${m.id}`) ? moveMarker(m, dx, dy) : m),
+    tower: env.tower && keys.has('tower') ? moveTower(env.tower, dx) : env.tower,
+    spawn: keys.has('spawn') ? moveSpawn(resolveSpawn(env), dx, dy) : env.spawn,
+  };
 }
 
 export function rotateSelection(
@@ -375,7 +390,7 @@ export function duplicateSelection(
   env: EnvironmentDesign,
   items: readonly EnvSelectable[],
 ): { env: EnvironmentDesign; items: EnvSelectable[] } {
-  return applyTransform(
+  const result = applyTransform(
     env,
     items,
     0,
@@ -384,6 +399,8 @@ export function duplicateSelection(
     ENV_DUPLICATE_OFFSET,
     true,
   );
+  if (result.items.some(item => item.kind === 'marker')) result.env = renumberCheckpoints(result.env);
+  return result;
 }
 
 export function deleteSelectables(
@@ -403,7 +420,7 @@ export function deleteSelectables(
   const dropTerrain = items.some((i) => i.kind === 'terrain');
   let spawn = env.spawn;
   if (items.some((i) => i.kind === 'spawn')) spawn = { x: 0, y: 0 };
-  return {
+  const next = {
     ...env,
     obstacles: env.obstacles.filter((o) => !obsIds.has(o.id)),
     regions: (env.regions ?? []).filter((r) => !regionIds.has(r.id)),
@@ -412,4 +429,5 @@ export function deleteSelectables(
     terrain: dropTerrain ? undefined : env.terrain,
     spawn,
   };
+  return markerIds.size ? renumberCheckpoints(next) : next;
 }

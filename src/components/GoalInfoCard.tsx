@@ -12,9 +12,8 @@ interface Props {
 /** B4 — goal info card with scoring legend. */
 export function GoalInfoCard({ goal, skill }: Props) {
   const accent = SKILLS[skill].accent;
-  const blockedSecrets = SECRET_GOALS.filter((s) =>
-    s.blockedTasks.includes(goal.task),
-  );
+  const surprises = SECRET_GOALS.filter(({taskRule}) =>
+    taskRule && 'outside' in taskRule && taskRule.outside.includes(goal.task)).length;
   return (
     <div className="goal-info-card" style={{ borderColor: accent }}>
       <div className="goal-info-header">
@@ -29,10 +28,9 @@ export function GoalInfoCard({ goal, skill }: Props) {
       <p className="hint muted" style={{ margin: '0.35rem 0 0' }}>
         {scoringLegendForTask(goal.task)}
       </p>
-      {blockedSecrets.length > 0 && (
+      {surprises > 0 && (
         <p className="hint muted" style={{ margin: '0.3rem 0 0' }}>
-          Secret discoveries paused while training this goal:{' '}
-          {blockedSecrets.map((s) => s.title).join(', ')}
+          Task trophies can be earned here. {surprises === 1 ? 'One surprise discovery rewards' : `${surprises} surprise discoveries reward`} doing this during a different goal.
         </p>
       )}
     </div>

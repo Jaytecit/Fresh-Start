@@ -21,7 +21,7 @@ export const SHARE_MAX_WEIGHT_COUNT = 32_768;
 /** Base64 expands ~4/3; float32 weights → bytes → b64. */
 export const SHARE_MAX_WEIGHTS_B64_LENGTH = SHARE_MAX_WEIGHT_COUNT * 4 * 2;
 
-export const SHARE_SUPPORTED_MODEL_VERSION = 1;
+export const SHARE_SUPPORTED_MODEL_VERSION = 3;
 
 /** URL path segment: non-sequential id alphabet. */
 export const SHARE_ID_PATTERN = /^[A-Za-z0-9_-]{8,16}$/;

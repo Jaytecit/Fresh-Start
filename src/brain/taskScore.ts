@@ -2,6 +2,10 @@
  * Task fitness adapters — Rapier creature state only.
  */
 import type { AeroType } from '../creature/types';
+import {
+  environmentHasAuthoredWorld,
+  type EnvironmentDesign,
+} from '../env/types';
 import type { SpawnedCreature } from '../physics/spawn';
 import {
   bodyTouchesWorld,
@@ -61,10 +65,12 @@ import {
 } from './fitness';
 import {
   applyRegionScore,
+  activeScoreRegions,
   emptyScoreRegionAccum,
   type ScoreRegionAccum,
 } from './scoreRegions';
 import {
+  activeCourseMarkers,
   applyCourseScore,
   courseRaceTime,
   emptyCourseMarkerAccum,
@@ -75,6 +81,9 @@ import { avgJointX, minJointY } from './observations';
 import { relevantPriorityKeys } from './goalPriorities';
 
 export interface TaskEpisodeMetrics extends EpisodeResult {
+  /** Task fitness before the selected training priorities are applied. */
+  rawFitness?: number;
+  termination?: 'Time limit' | 'Fall' | 'Landing';
   peakHeight: number;
   airTime: number;
   /** Mean min-joint Y while fully airborne (flight sustain signal). */
@@ -103,6 +112,89 @@ export interface TaskEpisodeMetrics extends EpisodeResult {
   episodeTime: number;
   /** Checkpoint + finish bonus when the env has start and finish. */
   courseBonus: number;
+  /** Motor Gap target selected from authored geometry (or the built-in course). */
+  motorGapTargetDistance?: number | null;
+  /** True only when the selected gap goal was actually completed. */
+  motorGapTargetReached?: boolean;
+  /** Semantic source of the Motor Gap target. */
+  motorGapTargetKind?: MotorGapTargetKind;
+}
+
+export type MotorGapTargetKind =
+  | 'builtin'
+  | 'landing'
+  | 'finish'
+  | 'pit'
+  | 'authored';
+
+export interface MotorGapScoreTarget {
+  kind: MotorGapTargetKind;
+  /** Forward distance from the creature's episode start; null means no semantic gate. */
+  distance: number | null;
+}
+
+export interface TaskScoreContext {
+  motorGapTarget?: MotorGapScoreTarget;
+}
+
+function projectedHalfWidth(w: number, h: number, rot = 0): number {
+  return (Math.abs(Math.cos(rot)) * w + Math.abs(Math.sin(rot)) * h) / 2;
+}
+
+/** Resolve Motor Gap's completion gate from the active authored course overlays. */
+export function taskScoreContextForEnvironment(
+  env: EnvironmentDesign,
+  startX: number,
+): TaskScoreContext {
+  const forwardDistance = (worldX: number): number | null => {
+    const distance = worldX - startX;
+    return Number.isFinite(distance) && distance > 0 ? distance : null;
+  };
+  const nearest = <T extends { distance: number }>(items: T[]): T | undefined =>
+    items.sort((a, b) => a.distance - b.distance)[0];
+
+  const landings = activeScoreRegions(env)
+    .filter((region) => region.kind === 'landing')
+    .flatMap((region) => {
+      const edge =
+        region.x - projectedHalfWidth(region.w, region.h, region.rot ?? 0);
+      const distance = forwardDistance(edge);
+      return distance == null ? [] : [{ distance }];
+    });
+  const landing = nearest(landings);
+  if (landing) {
+    return { motorGapTarget: { kind: 'landing', distance: landing.distance } };
+  }
+
+  const finishes = activeCourseMarkers(env)
+    .filter((marker) => marker.kind === 'finish')
+    .flatMap((marker) => {
+      const edge =
+        marker.x - projectedHalfWidth(marker.w, marker.h, marker.rot ?? 0);
+      const distance = forwardDistance(edge);
+      return distance == null ? [] : [{ distance }];
+    });
+  const finish = nearest(finishes);
+  if (finish) {
+    return { motorGapTarget: { kind: 'finish', distance: finish.distance } };
+  }
+
+  const pits = env.obstacles
+    .filter((obstacle) => obstacle.kind === 'pit')
+    .flatMap((obstacle) => {
+      const farEdge =
+        obstacle.x +
+        projectedHalfWidth(obstacle.w, obstacle.h, obstacle.rot ?? 0);
+      const distance = forwardDistance(farEdge);
+      return distance == null ? [] : [{ distance }];
+    });
+  const pit = nearest(pits);
+  if (pit) return { motorGapTarget: { kind: 'pit', distance: pit.distance } };
+
+  // An authored world without a semantic gap gate must not inherit x=36.
+  return environmentHasAuthoredWorld(env)
+    ? { motorGapTarget: { kind: 'authored', distance: null } }
+    : {};
 }
 
 export function emptyMetrics(): TaskEpisodeMetrics {
@@ -134,6 +226,9 @@ type ScoredBase = EpisodeResult & {
   meanAirHeight: number;
   peakSpeed: number;
   fitness: number;
+  motorGapTargetDistance?: number | null;
+  motorGapTargetReached?: boolean;
+  motorGapTargetKind?: MotorGapTargetKind;
 };
 
 function withRegionScore(
@@ -269,6 +364,8 @@ export function scoreTaskPerformance(
   impactSpeed = 0,
   /** Forward meters traveled while fully airborne (glider range). */
   airborneTravel = 0,
+  /** Authored-course goal resolution; omitted for built-in task geometry. */
+  scoreContext?: TaskScoreContext,
 ): TaskEpisodeMetrics {
   const course = courseAccum ?? emptyCourseMarkerAccum([]);
   const finish = (
@@ -608,10 +705,27 @@ export function scoreTaskPerformance(
   if (task === 'motor_gap') {
     const endX = avgJointX(creature) - startX;
     const distance = Math.max(0, peakDistance ?? endX, endX);
-    const pastGap = Math.max(0, distance - MOTOR_GAP_PAST_X);
+    const target = scoreContext?.motorGapTarget ?? {
+      kind: 'builtin' as const,
+      distance: MOTOR_GAP_PAST_X,
+    };
+    const targetReached =
+      target.kind === 'landing'
+        ? regionAccum.landingReward > 0
+        : target.kind === 'finish'
+          ? course.finished
+          : target.distance != null && distance >= target.distance;
+    const approachDistance =
+      target.distance == null ? distance : Math.min(distance, target.distance);
+    // Never reward driving under/past authored geometry until its semantic gate
+    // (landing, finish, or pit far edge) has actually been completed.
+    const pastGap =
+      targetReached && target.distance != null
+        ? Math.max(0, distance - target.distance)
+        : 0;
     const base =
       pastGap / MOTOR_GAP_DIST_SCALE +
-      distance * 0.15 -
+      approachDistance * 0.15 -
       (fell ? FALL_PENALTY : 0);
     const gated = applyUprightGate(creature, task, Math.max(0, base), uprightMean);
     return finish(
@@ -626,6 +740,9 @@ export function scoreTaskPerformance(
           airTime,
           meanAirHeight,
           peakSpeed,
+          motorGapTargetDistance: target.distance,
+          motorGapTargetReached: targetReached,
+          motorGapTargetKind: target.kind,
         },
         regionAccum,
       ),
@@ -1147,16 +1264,26 @@ export function explainTaskScore(
       { label: 'Upright', value: metrics.uprightQuality.toFixed(2) },
     );
   } else if (task === 'motor_gap') {
+    const target = metrics.motorGapTargetDistance ?? MOTOR_GAP_PAST_X;
+    const reached = metrics.motorGapTargetReached ?? dist >= target;
     terms.push(
       {
         label: 'Past gap',
-        value: `${Math.max(0, dist - MOTOR_GAP_PAST_X).toFixed(2)} m`,
-        note: `beyond x=${MOTOR_GAP_PAST_X} · ÷ ${MOTOR_GAP_DIST_SCALE}`,
+        value: `${reached ? Math.max(0, dist - target).toFixed(2) : '0.00'} m`,
+        note:
+          metrics.motorGapTargetKind === 'landing'
+            ? `unlocks on authored landing · ÷ ${MOTOR_GAP_DIST_SCALE}`
+            : metrics.motorGapTargetKind === 'finish'
+              ? `unlocks on authored finish · ÷ ${MOTOR_GAP_DIST_SCALE}`
+              : `beyond ${target.toFixed(2)} m · ÷ ${MOTOR_GAP_DIST_SCALE}`,
       },
       {
-        label: 'Distance',
+        label: 'Approach',
         value: `${dist.toFixed(2)} m`,
-        note: '× 0.15',
+        note:
+          metrics.motorGapTargetDistance != null
+            ? `capped at ${metrics.motorGapTargetDistance.toFixed(2)} m · × 0.15`
+            : '× 0.15',
       },
       { label: 'Upright', value: metrics.uprightQuality.toFixed(2) },
     );

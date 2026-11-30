@@ -1,0 +1,535 @@
+{
+  "kind": "freshstart-model",
+  "version": 3,
+  "name": "Pipit · Proving ground",
+  "task": "sprint",
+  "shape": {
+    "inputCount": 12,
+    "hiddenCount": 24,
+    "outputCount": 4,
+    "weightCount": 412
+  },
+  "weightsB64": "AAAAAAAAAAAAAAAA66g2wAAAAAAAAAAAsmGaPwAAAADg6YVAAAAAAFlhQcDOQbA/AAAAAAAAAAAAAAAA9k8OPwAAAAAAAAAAb24KPwAAAAB3rT7AAAAAAGuAFr/nW7s+AAAAAAAAAAAAAAAATJKSPwAAAAAAAAAA5iCKvwAAAACJHzu+AAAAANcks7+TeYdAAAAAAAAAAAAAAAAAz9uSPwAAAAAAAAAAO6OpvwAAAADUmJS+AAAAANWgPMDrbXBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAGcS3vxARZ8BXQ3o/p+akPgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMzMzQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADMzM0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAzMzNAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMzMzQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+  "fitness": 19.912531469149044,
+  "design": {
+    "footMass": 1,
+    "name": "Pipit",
+    "joints": [
+      {
+        "id": 1,
+        "x": -1.55,
+        "y": 0.32,
+        "isFoot": true,
+        "mass": 0.65
+      },
+      {
+        "id": 2,
+        "x": 1.65,
+        "y": 0.32,
+        "isFoot": true,
+        "mass": 0.65
+      },
+      {
+        "id": 3,
+        "x": -0.92,
+        "y": 1.85,
+        "mass": 1.1
+      },
+      {
+        "id": 4,
+        "x": 0.9,
+        "y": 1.85,
+        "mass": 1.1
+      },
+      {
+        "id": 5,
+        "x": 0.32,
+        "y": 2.45,
+        "isHead": true,
+        "mass": 0.5
+      },
+      {
+        "id": 6,
+        "x": -1.8,
+        "y": 1.2,
+        "mass": 0.48
+      },
+      {
+        "id": 7,
+        "x": 0.82,
+        "y": 0.99,
+        "mass": 0.48
+      }
+    ],
+    "bones": [
+      {
+        "id": 1,
+        "startJointId": 3,
+        "endJointId": 6,
+        "mass": 0.45
+      },
+      {
+        "id": 2,
+        "startJointId": 4,
+        "endJointId": 7,
+        "mass": 0.45
+      },
+      {
+        "id": 3,
+        "startJointId": 3,
+        "endJointId": 4,
+        "mass": 0.8
+      },
+      {
+        "id": 4,
+        "startJointId": 3,
+        "endJointId": 5,
+        "rigid": true
+      },
+      {
+        "id": 5,
+        "startJointId": 4,
+        "endJointId": 5,
+        "rigid": true
+      },
+      {
+        "id": 6,
+        "startJointId": 6,
+        "endJointId": 1,
+        "mass": 0.35
+      },
+      {
+        "id": 7,
+        "startJointId": 7,
+        "endJointId": 2,
+        "mass": 0.35
+      }
+    ],
+    "muscles": [
+      {
+        "id": 1,
+        "startBoneId": 1,
+        "endBoneId": 3,
+        "startAnchor": 0.75,
+        "endAnchor": 0.75,
+        "strength": 480,
+        "canExpand": true
+      },
+      {
+        "id": 2,
+        "startBoneId": 2,
+        "endBoneId": 3,
+        "startAnchor": 0.75,
+        "endAnchor": 0.25,
+        "strength": 480,
+        "canExpand": true
+      },
+      {
+        "id": 3,
+        "startBoneId": 1,
+        "endBoneId": 6,
+        "startAnchor": 0.25,
+        "endAnchor": 0.75,
+        "strength": 370,
+        "canExpand": true
+      },
+      {
+        "id": 4,
+        "startBoneId": 2,
+        "endBoneId": 7,
+        "startAnchor": 0.25,
+        "endAnchor": 0.75,
+        "strength": 370,
+        "canExpand": true
+      }
+    ]
+  },
+  "controllerManifest": {
+    "version": 1,
+    "semanticsVersion": 2,
+    "family": "loco",
+    "inputs": [
+      {
+        "key": "body:min-clearance",
+        "kind": "observation",
+        "componentKind": "body",
+        "componentIds": [],
+        "meaning": "Lowest joint clearance above the local surface",
+        "unit": "meters / HEIGHT_SCALE",
+        "range": [
+          null,
+          null
+        ],
+        "normalization": "meters / HEIGHT_SCALE",
+        "sampleRate": "brain-tick",
+        "frame": "body"
+      },
+      {
+        "key": "body:mean-vx",
+        "kind": "observation",
+        "componentKind": "body",
+        "componentIds": [],
+        "meaning": "Mean horizontal joint velocity",
+        "unit": "meters per second / VEL_SCALE",
+        "range": [
+          null,
+          null
+        ],
+        "normalization": "meters per second / VEL_SCALE",
+        "sampleRate": "brain-tick",
+        "frame": "body"
+      },
+      {
+        "key": "body:mean-vy",
+        "kind": "observation",
+        "componentKind": "body",
+        "componentIds": [],
+        "meaning": "Mean vertical joint velocity",
+        "unit": "meters per second / VEL_SCALE",
+        "range": [
+          null,
+          null
+        ],
+        "normalization": "meters per second / VEL_SCALE",
+        "sampleRate": "brain-tick",
+        "frame": "body"
+      },
+      {
+        "key": "body:mean-angular-velocity",
+        "kind": "observation",
+        "componentKind": "body",
+        "componentIds": [],
+        "meaning": "Mean bone angular velocity",
+        "unit": "radians per second / ANG_VEL_SCALE",
+        "range": [
+          null,
+          null
+        ],
+        "normalization": "radians per second / ANG_VEL_SCALE",
+        "sampleRate": "brain-tick",
+        "frame": "body"
+      },
+      {
+        "key": "body:mean-angle",
+        "kind": "observation",
+        "componentKind": "body",
+        "componentIds": [],
+        "meaning": "Mean bone rotation",
+        "unit": "radians / pi",
+        "range": [
+          -1,
+          1
+        ],
+        "normalization": "radians / pi",
+        "sampleRate": "brain-tick",
+        "frame": "body"
+      },
+      {
+        "key": "body:joint-contact",
+        "kind": "observation",
+        "componentKind": "body",
+        "componentIds": [],
+        "meaning": "Fraction of joints touching or near a supporting surface",
+        "unit": "fraction",
+        "range": [
+          0,
+          1
+        ],
+        "normalization": "fraction",
+        "sampleRate": "brain-tick",
+        "frame": "body"
+      },
+      {
+        "key": "body:foot-contact",
+        "kind": "observation",
+        "componentKind": "body",
+        "componentIds": [],
+        "meaning": "Fraction of marked feet touching or near a supporting surface",
+        "unit": "fraction",
+        "range": [
+          0,
+          1
+        ],
+        "normalization": "fraction",
+        "sampleRate": "brain-tick",
+        "frame": "body"
+      },
+      {
+        "key": "body:foot-clearance",
+        "kind": "observation",
+        "componentKind": "body",
+        "componentIds": [],
+        "meaning": "Mean marked-foot clearance above the local surface",
+        "unit": "meters / FOOT_CLEARANCE_SCALE",
+        "range": [
+          null,
+          null
+        ],
+        "normalization": "meters / FOOT_CLEARANCE_SCALE",
+        "sampleRate": "brain-tick",
+        "frame": "body"
+      },
+      {
+        "key": "world:terrain-grade",
+        "kind": "observation",
+        "componentKind": "body",
+        "componentIds": [],
+        "meaning": "Local supporting surface slope",
+        "unit": "slope / TERRAIN_GRADE_SCALE",
+        "range": [
+          null,
+          null
+        ],
+        "normalization": "slope / TERRAIN_GRADE_SCALE",
+        "sampleRate": "brain-tick",
+        "frame": "world"
+      },
+      {
+        "key": "body:head-height",
+        "kind": "observation",
+        "componentKind": "body",
+        "componentIds": [],
+        "meaning": "Highest marked-head clearance above the local surface",
+        "unit": "meters / HEIGHT_SCALE",
+        "range": [
+          null,
+          null
+        ],
+        "normalization": "meters / HEIGHT_SCALE",
+        "sampleRate": "brain-tick",
+        "frame": "body"
+      },
+      {
+        "key": "clock:phase-sin",
+        "kind": "observation",
+        "componentKind": "body",
+        "componentIds": [],
+        "meaning": "Sine of the controller phase",
+        "unit": "sine",
+        "range": [
+          -1,
+          1
+        ],
+        "normalization": "sine",
+        "sampleRate": "brain-tick",
+        "frame": "body"
+      },
+      {
+        "key": "clock:phase-cos",
+        "kind": "observation",
+        "componentKind": "body",
+        "componentIds": [],
+        "meaning": "Cosine of the controller phase",
+        "unit": "cosine",
+        "range": [
+          -1,
+          1
+        ],
+        "normalization": "cosine",
+        "sampleRate": "brain-tick",
+        "frame": "body"
+      }
+    ],
+    "outputs": [
+      {
+        "key": "muscle:1:drive",
+        "kind": "action",
+        "componentKind": "muscle",
+        "componentIds": [
+          1
+        ],
+        "meaning": "muscle force command",
+        "unit": "normalized force command",
+        "range": [
+          -1,
+          1
+        ],
+        "normalization": "simulation muscle drive",
+        "sampleRate": "brain-tick",
+        "actionMode": "force"
+      },
+      {
+        "key": "muscle:2:drive",
+        "kind": "action",
+        "componentKind": "muscle",
+        "componentIds": [
+          2
+        ],
+        "meaning": "muscle force command",
+        "unit": "normalized force command",
+        "range": [
+          -1,
+          1
+        ],
+        "normalization": "simulation muscle drive",
+        "sampleRate": "brain-tick",
+        "actionMode": "force"
+      },
+      {
+        "key": "muscle:3:drive",
+        "kind": "action",
+        "componentKind": "muscle",
+        "componentIds": [
+          3
+        ],
+        "meaning": "muscle force command",
+        "unit": "normalized force command",
+        "range": [
+          -1,
+          1
+        ],
+        "normalization": "simulation muscle drive",
+        "sampleRate": "brain-tick",
+        "actionMode": "force"
+      },
+      {
+        "key": "muscle:4:drive",
+        "kind": "action",
+        "componentKind": "muscle",
+        "componentIds": [
+          4
+        ],
+        "meaning": "muscle force command",
+        "unit": "normalized force command",
+        "range": [
+          -1,
+          1
+        ],
+        "normalization": "simulation muscle drive",
+        "sampleRate": "brain-tick",
+        "actionMode": "force"
+      }
+    ],
+    "hash": "fnv1a32:618df8a1"
+  },
+  "environment": {
+    "name": "Pipit proving ground",
+    "theme": "mint",
+    "obstacles": [
+      {
+        "id": "curb",
+        "kind": "box",
+        "x": 8,
+        "y": -0.06,
+        "w": 1.2,
+        "h": 0.6
+      },
+      {
+        "id": "incline",
+        "kind": "ramp",
+        "x": 17,
+        "y": 0.13,
+        "w": 6,
+        "h": 0.6,
+        "rot": 0.15
+      },
+      {
+        "id": "steps",
+        "kind": "stair",
+        "x": 25,
+        "y": 0,
+        "w": 5,
+        "h": 1.1
+      }
+    ],
+    "regions": [],
+    "markers": [
+      {
+        "id": "start",
+        "kind": "start",
+        "x": 0,
+        "y": 2,
+        "w": 4,
+        "h": 4
+      },
+      {
+        "id": "flat",
+        "kind": "checkpoint",
+        "order": 0,
+        "x": 5,
+        "y": 2,
+        "w": 1,
+        "h": 4
+      },
+      {
+        "id": "curb",
+        "kind": "checkpoint",
+        "order": 1,
+        "x": 12,
+        "y": 2,
+        "w": 1,
+        "h": 4
+      },
+      {
+        "id": "ramp",
+        "kind": "checkpoint",
+        "order": 2,
+        "x": 23,
+        "y": 2,
+        "w": 1,
+        "h": 4
+      },
+      {
+        "id": "stairs",
+        "kind": "finish",
+        "order": 3,
+        "x": 33,
+        "y": 2,
+        "w": 1,
+        "h": 4
+      }
+    ],
+    "curriculum": {
+      "stages": [
+        {
+          "id": "flat",
+          "label": "Find a stride",
+          "finishAt": 0,
+          "maxCheckpointOrder": -1,
+          "threshold": 8
+        },
+        {
+          "id": "curb",
+          "label": "Step over the curb",
+          "finishAt": 1,
+          "maxCheckpointOrder": 0,
+          "threshold": 9.5
+        },
+        {
+          "id": "ramp",
+          "label": "Climb and descend",
+          "finishAt": 2,
+          "maxCheckpointOrder": 1,
+          "threshold": 11
+        },
+        {
+          "id": "stairs",
+          "label": "Finish the steps",
+          "finishAt": "finish",
+          "maxCheckpointOrder": 2,
+          "threshold": 12.5
+        }
+      ]
+    },
+    "spawn": {
+      "x": 0,
+      "y": 0
+    }
+  },
+  "replayVersions": {
+    "environment": 2,
+    "physics": 2,
+    "reward": 2
+  },
+  "phaseClockHz": 1.6,
+  "evaluation": {
+    "brainHz": 30,
+    "phaseClockHz": 1.6,
+    "antiScoot": 1,
+    "footGrip": 2.2,
+    "worldGrip": 1.85,
+    "episodeSeconds": 20,
+    "priorities": null,
+    "stopAfterFall": false
+  }
+}

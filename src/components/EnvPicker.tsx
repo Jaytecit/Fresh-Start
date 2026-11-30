@@ -40,7 +40,7 @@ export function EnvPicker({
           aria-label="Environment for the sim / training course"
         >
           {selectedPackageId == null && (
-            <option value="__studio__">Unsaved course</option>
+            <option value="__studio__">{activeName || 'Untitled course'} · draft</option>
           )}
           {packages.map((pkg) => (
             <option key={pkg.id} value={pkg.id}>

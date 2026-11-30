@@ -53,6 +53,7 @@ interface Props {
   onDuplicateSelected?: () => void;
   onRotateSelected?: () => void;
   onUndo: () => void;
+  onFrame: () => void;
   undoDisabled: boolean;
   onSineTerrain: () => void;
   onClearTerrain: () => void;
@@ -109,6 +110,7 @@ export function WorldDock({
   onDuplicateSelected,
   onRotateSelected,
   onUndo,
+  onFrame,
   undoDisabled,
   onSineTerrain,
   onClearTerrain,
@@ -148,76 +150,20 @@ export function WorldDock({
       : null;
 
   if (collapsed) {
+    const tools: EnvTool[] = [
+      'select', ...PLACE_OBSTACLE_TOOLS.filter(t => t !== 'pad' || isFeatureEnabled('launchPads')),
+      ...(isFeatureEnabled('scoreRegions') ? PLACE_REGION_TOOLS : []),
+      ...(isFeatureEnabled('courseMarkers') ? PLACE_MARKER_TOOLS : []),
+      ...(isFeatureEnabled('launchTower') ? ['tower' as const] : []), 'spawn',
+      ...(isFeatureEnabled('terrainHeightfield') ? ['terrain' as const] : []),
+    ];
     return (
       <div className="dock-summary">
-        <div className="button-row wrap">
-          <button
-            type="button"
-            className={tool === 'select' ? 'active' : ''}
-            onClick={() => onToolChange('select')}
-          >
-            Select
-          </button>
-          {PLACE_OBSTACLE_TOOLS.filter(
-            (t) => t !== 'pad' || isFeatureEnabled('launchPads'),
-          ).map((t) => (
-            <button
-              key={t}
-              type="button"
-              className={tool === t ? 'active' : ''}
-              onClick={() => onToolChange(t)}
-            >
-              {t}
-            </button>
-          ))}
-          {isFeatureEnabled('scoreRegions') &&
-            PLACE_REGION_TOOLS.map((t) => (
-              <button
-                key={t}
-                type="button"
-                className={tool === t ? 'active' : ''}
-                onClick={() => onToolChange(t)}
-              >
-                {t}
-              </button>
-            ))}
-          {isFeatureEnabled('courseMarkers') &&
-            PLACE_MARKER_TOOLS.map((t) => (
-              <button
-                key={t}
-                type="button"
-                className={tool === t ? 'active' : ''}
-                onClick={() => onToolChange(t)}
-              >
-                {t}
-              </button>
-            ))}
-          {isFeatureEnabled('launchTower') && (
-            <button
-              type="button"
-              className={tool === 'tower' ? 'active' : ''}
-              onClick={() => onToolChange('tower')}
-            >
-              Tower
-            </button>
-          )}
-          <button
-            type="button"
-            className={tool === 'spawn' ? 'active' : ''}
-            onClick={() => onToolChange('spawn')}
-          >
-            Spawn
-          </button>
-          {isFeatureEnabled('terrainHeightfield') && (
-            <button
-              type="button"
-              className={tool === 'terrain' ? 'active' : ''}
-              onClick={() => onToolChange('terrain')}
-            >
-              Hills
-            </button>
-          )}
-        </div>
+        <select aria-label="Course tool" value={tool} onChange={event => onToolChange(event.target.value as EnvTool)}>
+          {tools.map(value => <option key={value} value={value}>{value[0].toUpperCase() + value.slice(1)}</option>)}
+        </select>
+        <button type="button" onClick={onFrame}>Frame</button>
+        <button type="button" disabled={undoDisabled} onClick={onUndo}>Undo</button>
         <span className="dock-summary-stats">{label}</span>
       </div>
     );

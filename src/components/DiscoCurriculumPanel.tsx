@@ -60,6 +60,7 @@ export function DiscoCurriculumPanel({
 
   const busy = disabled || learning || refining;
   const analyzed = tracks.filter((t) => t.analysis).length;
+  const activeAnalyzed = tracks.some(track => track.id === activeTrackId && !!track.analysis);
 
   return (
     <div className="disco-curriculum-panel">
@@ -95,6 +96,7 @@ export function DiscoCurriculumPanel({
               <button
                 type="button"
                 className={activeTrackId === t.id ? 'active' : ''}
+                aria-pressed={activeTrackId === t.id}
                 disabled={busy}
                 onClick={() => onSelectTrack(t.id)}
                 title={t.error ?? t.name}
@@ -111,6 +113,7 @@ export function DiscoCurriculumPanel({
               <button
                 type="button"
                 className="danger-ghost"
+                aria-label={`Remove ${t.name}`}
                 disabled={busy}
                 onClick={() => onRemoveTrack(t.id)}
               >
@@ -132,7 +135,7 @@ export function DiscoCurriculumPanel({
         <button
           type="button"
           className={recording ? 'active' : ''}
-          disabled={busy || !soloOk || analyzed === 0}
+          disabled={busy || !soloOk || (!activeAnalyzed && !recording)}
           title={
             !soloOk
               ? 'Use a single dancer slot'
@@ -152,7 +155,7 @@ export function DiscoCurriculumPanel({
         <button
           type="button"
           disabled={
-            busy || !soloOk || !hasDanceBrain || analyzed === 0 || recording
+            busy || !soloOk || !hasDanceBrain || !activeAnalyzed || recording
           }
           onClick={onRefine}
         >

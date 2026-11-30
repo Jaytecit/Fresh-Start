@@ -1,18 +1,17 @@
 /**
  * C5 — JSON import/export for creatures, trained models, and environments.
  */
-import { cloneAppearance } from '../appearance/types';
+import { cloneAppearance } from '../appearance/types.js';
 import type { NetworkShape, TaskId } from '../brain/types';
-import { BOXING_OBS_PACK_VERSION } from '../brain/boxingObs';
-import { JOUST_OBS_PACK_VERSION } from '../brain/joustObs';
-import { cloneDesign, isFixedGuideHalfBone, normalizeMuscleAnchor, type CreatureDesign } from '../creature/types';
-import { isAeroType } from '../editor/aeroValidation';
-import { clampTerrain } from '../env/terrainMath';
-import { clampAuthoredCurriculum } from '../env/courseCurriculum';
-import { clampScoreRegion } from '../brain/scoreRegions';
-import { clampCourseMarker } from '../brain/courseMarkers';
+import { cloneDesign, isFixedGuideHalfBone, normalizeMuscleAnchor, type CreatureDesign } from '../creature/types.js';
+import { isAeroType } from '../editor/aeroValidation.js';
+import { clampTerrain } from '../env/terrainMath.js';
+import { clampAuthoredCurriculum } from '../env/courseCurriculum.js';
+import { clampScoreRegion } from '../brain/scoreRegions.js';
+import { clampCourseMarker } from '../brain/courseMarkers.js';
 import {
   cloneEnvironment,
+  clampTower,
   defaultSpawn,
   isCourseMarkerKind,
   isEnvTheme,
@@ -25,26 +24,40 @@ import {
   type EnvSpawn,
   type EnvTerrain,
   type EnvTower,
-} from '../env/types';
+} from '../env/types.js';
 import {
   clampFootMass,
   clampLaunchPadApex,
   clampWheelMass,
   clampWheelRadius,
-} from '../physics/constants';
-import { clampTower } from '../physics/tower';
+} from '../physics/constants.js';
+import { decodeWeights, encodeWeights } from './weightEncoding.js';
 import {
-  decodeWeights,
-  encodeWeights,
   type BoxingModelMeta,
   type DanceCurriculumMeta,
   type JoustingModelMeta,
 } from './savedModels';
-import { clampPhaseClockHz } from '../brain/constants';
+import { BOXING_OBS_PACK_VERSION, JOUST_OBS_PACK_VERSION, clampPhaseClockHz } from '../brain/constants.js';
+import { creatureGraphError, nonFiniteNumberPath } from './importValidation.js';
+import {
+  compileControllerManifest,
+  isControllerManifest,
+  type ControllerManifest,
+} from '../brain/controllerManifest.js';
+import {
+  CURRENT_REPLAY_VERSIONS,
+  isReplayVersionSnapshot,
+  supportsReplayVersions,
+  type ReplayVersionSnapshot,
+} from './replayMetadata.js';
 
 export type JsonResult<T> =
   | { ok: true; value: T }
   | { ok: false; error: string };
+import { isTrainingBodySource, type TrainingBodySource } from './bodySnapshot.js';
+
+import { defaultEvaluation, isEvaluationSettings, type EvaluationSettings } from '../brain/evaluationSettings.js';
+import { FOOT_MASS_DEFAULT, WHEEL_MASS_DEFAULT } from '../physics/constants.js';
 
 export interface CreatureExport {
   kind: 'freshstart-creature';
@@ -54,18 +67,23 @@ export interface CreatureExport {
 
 export interface ModelExport {
   kind: 'freshstart-model';
-  version: 1;
+  version: 1 | 2 | 3;
   name: string;
   task: TaskId;
   shape: NetworkShape;
   weightsB64: string;
   fitness: number;
   design: CreatureDesign;
+  trainingSource?: TrainingBodySource;
   danceMeta?: DanceCurriculumMeta;
   boxingMeta?: BoxingModelMeta;
   joustingMeta?: JoustingModelMeta;
   /** Phase-clock rhythm (Hz) used during training. */
   phaseClockHz?: number;
+  controllerManifest?: ControllerManifest;
+  environment?: EnvironmentDesign;
+  replayVersions?: ReplayVersionSnapshot;
+  evaluation?: EvaluationSettings;
 }
 
 export interface EnvironmentExport {
@@ -103,7 +121,7 @@ const TASK_IDS: ReadonlySet<string> = new Set([
   'dance',
 ]);
 
-function isTaskId(v: unknown): v is TaskId {
+export function isTaskId(v: unknown): v is TaskId {
   return typeof v === 'string' && TASK_IDS.has(v);
 }
 
@@ -138,14 +156,16 @@ function isJoustingModelMeta(v: unknown): v is JoustingModelMeta {
   );
 }
 
-function isNetworkShape(v: unknown): v is NetworkShape {
+export function isNetworkShape(v: unknown): v is NetworkShape {
   if (!v || typeof v !== 'object') return false;
   const s = v as Partial<NetworkShape>;
   return (
-    typeof s.inputCount === 'number' &&
-    typeof s.hiddenCount === 'number' &&
-    typeof s.outputCount === 'number' &&
-    typeof s.weightCount === 'number'
+    typeof s.inputCount === 'number' && Number.isSafeInteger(s.inputCount) && s.inputCount > 0 &&
+    typeof s.hiddenCount === 'number' && Number.isSafeInteger(s.hiddenCount) && s.hiddenCount > 0 &&
+    typeof s.outputCount === 'number' && Number.isSafeInteger(s.outputCount) && s.outputCount >= 0 &&
+    typeof s.weightCount === 'number' && Number.isSafeInteger(s.weightCount) &&
+    s.weightCount === s.hiddenCount * s.inputCount + s.hiddenCount +
+      s.outputCount * s.hiddenCount + s.outputCount
   );
 }
 
@@ -165,20 +185,34 @@ export function exportModelJson(opts: {
   weights: Float32Array;
   fitness: number;
   design: CreatureDesign;
+  trainingSource?: TrainingBodySource;
   danceMeta?: DanceCurriculumMeta;
   boxingMeta?: BoxingModelMeta;
   joustingMeta?: JoustingModelMeta;
   phaseClockHz?: number;
+  environment: EnvironmentDesign;
+  evaluation?: EvaluationSettings;
 }): string {
+  const controllerManifest = compileControllerManifest(opts.design, {
+    task: opts.task,
+    inputCount: opts.shape.inputCount,
+    outputCount: opts.shape.outputCount,
+    includeWheels: opts.task !== 'dance',
+  });
   const payload: ModelExport = {
     kind: 'freshstart-model',
-    version: 1,
+    version: 3,
     name: opts.name,
     task: opts.task,
     shape: { ...opts.shape },
     weightsB64: encodeWeights(opts.weights),
     fitness: opts.fitness,
     design: cloneDesign(opts.design),
+    ...(opts.trainingSource ? {trainingSource: {...opts.trainingSource}} : {}),
+    controllerManifest,
+    environment: cloneEnvironment(opts.environment),
+    replayVersions: { ...CURRENT_REPLAY_VERSIONS },
+    evaluation: opts.evaluation ?? defaultEvaluation(opts.phaseClockHz),
     ...(opts.danceMeta ? { danceMeta: { ...opts.danceMeta } } : {}),
     ...(opts.boxingMeta ? { boxingMeta: { ...opts.boxingMeta } } : {}),
     ...(opts.joustingMeta ? { joustingMeta: { ...opts.joustingMeta } } : {}),
@@ -196,17 +230,22 @@ export function importModelJson(raw: string): JsonResult<{
   weights: Float32Array;
   fitness: number;
   design: CreatureDesign;
+  trainingSource?: TrainingBodySource;
   danceMeta?: DanceCurriculumMeta;
   boxingMeta?: BoxingModelMeta;
   joustingMeta?: JoustingModelMeta;
   phaseClockHz?: number;
+  controllerManifest?: ControllerManifest;
+  environment?: EnvironmentDesign;
+  replayVersions?: ReplayVersionSnapshot;
+  evaluation?: EvaluationSettings;
 }> {
   try {
     const data = JSON.parse(raw) as Partial<ModelExport>;
     if (data.kind !== 'freshstart-model') {
       return { ok: false, error: 'Invalid model JSON: expected freshstart-model' };
     }
-    if (data.version !== 1) {
+    if (data.version !== 1 && data.version !== 2 && data.version !== 3) {
       return {
         ok: false,
         error: 'Invalid model JSON: unsupported version',
@@ -254,6 +293,59 @@ export function importModelJson(raw: string): JsonResult<{
     if (!designResult.ok) {
       return { ok: false, error: designResult.error };
     }
+    let controllerManifest: ControllerManifest | undefined;
+    if (data.version === 2 || data.version === 3) {
+      if (!isControllerManifest(data.controllerManifest)) {
+        return { ok: false, error: 'Invalid model JSON: bad controller manifest' };
+      }
+      const expectedManifest = compileControllerManifest(designResult.value, {
+        semanticsVersion: data.controllerManifest.semanticsVersion,
+        task: data.task,
+        inputCount: data.shape.inputCount,
+        outputCount: data.shape.outputCount,
+        includeWheels: data.task !== 'dance',
+      });
+      if (data.controllerManifest.hash !== expectedManifest.hash) {
+        return { ok: false, error: 'Invalid model JSON: controller manifest does not match body/shape' };
+      }
+      controllerManifest = compileControllerManifest(designResult.value, {
+        task: data.task, inputCount: data.shape.inputCount, outputCount: data.shape.outputCount, includeWheels: data.task !== 'dance',
+      });
+    }
+    let environment: EnvironmentDesign | undefined;
+    let replayVersions: ReplayVersionSnapshot | undefined;
+    if (data.version === 3) {
+      if (!isReplayVersionSnapshot(data.replayVersions)) {
+        return { ok: false, error: 'Invalid model JSON: bad replay versions' };
+      }
+      if (!supportsReplayVersions(data.replayVersions)) {
+        return { ok: false, error: 'Invalid model JSON: unsupported physics, reward, or environment version' };
+      }
+      if (!data.environment) {
+        return { ok: false, error: 'Invalid model JSON: missing replay environment' };
+      }
+      const environmentResult = importEnvironmentJson(JSON.stringify({
+        kind: 'freshstart-environment',
+        version: CURRENT_REPLAY_VERSIONS.environment,
+        environment: data.environment,
+      }));
+      if (!environmentResult.ok) return { ok: false, error: environmentResult.error };
+      environment = environmentResult.value;
+      replayVersions = { ...data.replayVersions };
+    }
+    if (data.evaluation !== undefined && !isEvaluationSettings(data.evaluation)) {
+      return { ok: false, error: 'Invalid model JSON: incompatible evaluation settings' };
+    }
+    if (data.trainingSource !== undefined && !isTrainingBodySource(data.trainingSource))
+      return {ok:false, error:'Invalid model JSON: bad training body revision'};
+    const evaluation = data.evaluation ?? defaultEvaluation(data.phaseClockHz);
+    if (!data.evaluation && (replayVersions?.reward ?? 1) === 1) evaluation.legacyLanding = true;
+    // Historical solo Play applied body-wide defaults after spawn, overriding individual feet/wheels.
+    const design = designResult.value;
+    if ((replayVersions?.physics ?? 1) === 1) {
+      if (design.footMass === undefined && design.joints.some(j => j.isFoot && !j.isWheel && j.mass !== undefined && j.mass !== FOOT_MASS_DEFAULT)) design.footMass = FOOT_MASS_DEFAULT;
+      if (design.wheelMass === undefined && design.joints.some(j => j.isWheel && j.mass !== undefined && j.mass !== WHEEL_MASS_DEFAULT)) design.wheelMass = WHEEL_MASS_DEFAULT;
+    }
     let weights: Float32Array;
     try {
       weights = decodeWeights(data.weightsB64);
@@ -263,6 +355,13 @@ export function importModelJson(raw: string): JsonResult<{
     if (weights.length !== data.shape.weightCount) {
       return { ok: false, error: 'Invalid model JSON: weight count mismatch' };
     }
+    if (!weights.every(Number.isFinite)) {
+      return { ok: false, error: 'Invalid model JSON: non-finite weights' };
+    }
+    if (data.fitness !== undefined &&
+        (typeof data.fitness !== 'number' || !Number.isFinite(data.fitness))) {
+      return { ok: false, error: 'Invalid model JSON: non-finite fitness' };
+    }
     return {
       ok: true,
       value: {
@@ -271,7 +370,12 @@ export function importModelJson(raw: string): JsonResult<{
         shape: { ...data.shape },
         weights,
         fitness: typeof data.fitness === 'number' ? data.fitness : 0,
-        design: designResult.value,
+        design,
+        evaluation,
+        ...(data.trainingSource ? {trainingSource:{...data.trainingSource}} : {}),
+        ...(controllerManifest ? { controllerManifest } : {}),
+        ...(environment ? { environment } : {}),
+        ...(replayVersions ? { replayVersions } : {}),
         ...(data.danceMeta ? { danceMeta: { ...data.danceMeta } } : {}),
         ...(data.boxingMeta ? { boxingMeta: { ...data.boxingMeta } } : {}),
         ...(data.joustingMeta ? { joustingMeta: { ...data.joustingMeta } } : {}),
@@ -290,6 +394,14 @@ export function importCreatureJson(raw: string): JsonResult<CreatureDesign> {
     const data = JSON.parse(raw) as Partial<CreatureExport> &
       Partial<ModelExport> &
       Partial<CreatureDesign>;
+    const nonFinite = nonFiniteNumberPath(data);
+    if (nonFinite) return { ok: false, error: `Invalid creature JSON: non-finite number at ${nonFinite}` };
+    if (data.kind === 'freshstart-creature' && data.version !== 1) {
+      return { ok: false, error: 'Invalid creature JSON: unsupported version' };
+    }
+    if (data.kind === 'freshstart-model' && data.version !== 1 && data.version !== 2 && data.version !== 3) {
+      return { ok: false, error: 'Invalid creature JSON: unsupported version' };
+    }
     // Accept creature wrapper, trained-model wrapper (design nested), or bare design.
     const design =
       (data.kind === 'freshstart-creature' || data.kind === 'freshstart-model') &&
@@ -303,6 +415,8 @@ export function importCreatureJson(raw: string): JsonResult<CreatureDesign> {
     if (!Array.isArray(design.muscles)) {
       return { ok: false, error: 'Invalid creature JSON: missing muscles' };
     }
+    const graphError = creatureGraphError(design);
+    if (graphError) return { ok: false, error: `Invalid creature JSON: ${graphError}` };
     const footMassRaw = (design as { footMass?: unknown }).footMass;
     const footMass =
       typeof footMassRaw === 'number' ? clampFootMass(footMassRaw) : undefined;
@@ -418,15 +532,17 @@ export function importEnvironmentJson(raw: string): JsonResult<EnvironmentDesign
   try {
     const data = JSON.parse(raw) as Partial<EnvironmentExport> &
       Partial<EnvironmentDesign>;
+    const nonFinite = nonFiniteNumberPath(data);
+    if (nonFinite) return { ok: false, error: `Invalid environment JSON: non-finite number at ${nonFinite}` };
     const fileVersion =
       data.kind === 'freshstart-environment' && typeof data.version === 'number'
         ? data.version
         : 1;
-    if (fileVersion < 2) {
+    if (fileVersion !== 2) {
       return {
         ok: false,
         error:
-          'Environment JSON is from before the 5× world scale — rebuild in Environment Studio (v1 imports were cleared)',
+          'Unsupported environment version. Keep the original file; only v2 world-scale environments can be opened by this version.',
       };
     }
     const environment =

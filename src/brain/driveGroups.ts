@@ -5,8 +5,8 @@
  * Wheel joints append dedicated channels after muscle channels:
  *   [muscleCh0..muscleChN, wheel0..wheelM] in joint-array order.
  */
-import type { JointDef, MuscleDef } from '../creature/types';
-import { jointIsMotorWheel } from '../creature/types';
+import type { CreatureDesign, JointDef, MuscleDef } from '../creature/types';
+import { jointIsMotorWheel } from '../creature/types.js';
 
 export type DriveGroupFields = Pick<MuscleDef, 'id' | 'driveGroup'>;
 export type WheelJointFields = Pick<JointDef, 'isWheel' | 'wheelDrive'>;
@@ -52,6 +52,10 @@ export function designHasActuators(
   includeWheels = true,
 ): boolean {
   return countDesignActuatorChannels(design, includeWheels) > 0;
+}
+
+export function firstActuatorTool(design: Pick<CreatureDesign, 'bones' | 'joints'>): 'muscle' | 'joint' | 'bone' {
+  return design.bones.length >= 2 ? 'muscle' : design.joints.length < 3 ? 'joint' : 'bone';
 }
 
 /**

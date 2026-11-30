@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import type { TaskId } from '../brain/types';
 import type { BestEverEntry } from '../library/bestEver';
 import { inferSavedModelKind, goalTitleForTask } from '../library/fileVocabulary';
@@ -64,8 +64,9 @@ function TrainedModelRow({
       <button
         type="button"
         className="danger-ghost"
-        title={`Delete "${model.name}"`}
-        onClick={() => onDelete(model.id)}
+        aria-label={`Delete trained creature ${model.name}`}
+        title={`Delete ${model.name}`}
+        onClick={() => { if (window.confirm(`Delete trained creature “${model.name}” from this library?`)) onDelete(model.id); }}
       >
         ×
       </button>
@@ -96,24 +97,31 @@ export function ModelsHub({
   bodyFingerprint = null,
   showAllBestEver = false,
 }: Props) {
-  const models = (bodyFingerprint
-    ? savedModels.filter((m) => bodyFpFromModel(m) === bodyFingerprint)
-    : savedModels
-  ).filter((m) => inferSavedModelKind(m) === 'trained');
+  const [selectedOnly, setSelectedOnly] = useState(false);
+  const [search, setSearch] = useState('');
+  const query = search.trim().toLowerCase();
+  const models = savedModels.filter(m => inferSavedModelKind(m) === 'trained'
+    && (!selectedOnly || !bodyFingerprint || bodyFpFromModel(m) === bodyFingerprint)
+    && `${m.name} ${m.designName} ${goalTitleForTask(m.task)}`.toLowerCase().includes(query));
   const forTask = models.filter((m) => m.task === task);
-  const others = models.filter((m) => m.task !== task);
+  const others = models.filter(m => m.task !== task && (m.task !== 'dance' || !onLoadDanceFreestyle));
   const danceModels = models.filter((m) => m.task === 'dance');
   const best = showAllBestEver
-    ? bodyFingerprint
+    ? selectedOnly && bodyFingerprint
       ? bestEverList.filter((e) => bodyFpFromBest(e) === bodyFingerprint)
       : bestEverList
     : bestEverList.filter((e) => e.task === task);
 
   return (
     <section>
-      <h2>Trained</h2>
+      <h2>Trained · {models.length}</h2>
+      <label className="field-row">Search trained
+        <input type="search" value={search} onChange={e => setSearch(e.target.value)} placeholder="Name, body or goal" />
+      </label>
+      {bodyFingerprint && <label><input type="checkbox" checked={selectedOnly}
+        onChange={e => setSelectedOnly(e.target.checked)} /> Selected body only</label>}
       <p className="hint muted">
-        {bodyFingerprint
+        {selectedOnly && bodyFingerprint
           ? 'Trained creatures bound to this body. Use trained loads body + brain + goal. Saving again overwrites the same name — rename first to keep a copy.'
           : 'Trained creatures (body + brain + goal). Use trained loads them into the workspace. Saving again overwrites the same name — rename first to keep a copy.'}
       </p>
@@ -138,7 +146,7 @@ export function ModelsHub({
         <p className="hint muted">No trained creatures for this goal.</p>
       ) : (
         <div className="button-col">
-          {forTask.slice(0, 12).map((m) => (
+          {forTask.map((m) => (
             <TrainedModelRow
               key={m.id}
               model={m}
@@ -177,7 +185,7 @@ export function ModelsHub({
             Dance brains open freestyle in Disco (not Free evolve).
           </p>
           <div className="button-col">
-            {danceModels.slice(0, 8).map((m) => (
+            {danceModels.map((m) => (
               <TrainedModelRow
                 key={m.id}
                 model={m}
@@ -208,7 +216,7 @@ export function ModelsHub({
         <>
           <h3 className="subhead">Other goals</h3>
           <div className="button-col">
-            {others.slice(0, 12).map((m) => (
+            {others.map((m) => (
               <TrainedModelRow
                 key={m.id}
                 model={m}

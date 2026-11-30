@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ELITE_COUNT,
   LIVE_BATCH_SIZE,
@@ -10,8 +10,7 @@ import {
   EPISODE_SECONDS,
   BRAIN_HZ,
   OBS_COUNT,
-  RAYCAST_OBS_COUNT,
-  clampPhaseClockHz,
+  isRaycastObservationCount,
   type BrainHz,
 } from "./brain/constants";
 import {
@@ -55,6 +54,7 @@ import {
   moveCheckpointOrder,
   patchCurriculumStage,
   placeEvenCheckpoints,
+  reconcileMarkerStages,
 } from "./env/courseAuthoring";
 import {
   applyCourseCurriculumStage,
@@ -70,6 +70,8 @@ import {
 } from "./brain/trainingRecipes";
 import {
   collapseMuscleDrivesToChannels,
+  countDesignActuatorChannels,
+  firstActuatorTool,
   designHasActuators,
 } from "./brain/driveGroups";
 import {
@@ -89,6 +91,11 @@ import {
   type TaskId,
 } from "./brain/types";
 import { adaptEliteToDesign } from "./brain/adaptElite";
+import { controllerFitsBody } from "./brain/replayPolicy";
+import { actuatorTransferPreview, compileControllerManifest } from "./brain/controllerManifest";
+import { WinnerComparison } from "./components/WinnerComparison";
+import { defaultEvaluation, type EvaluationSettings } from "./brain/evaluationSettings";
+import { applyMorphToDesign } from "./creature/morphGenes";
 import { BOXING_OBS_PACK_VERSION } from "./brain/boxingObs";
 import { JOUST_OBS_PACK_VERSION } from "./brain/joustObs";
 import {
@@ -203,10 +210,7 @@ import {
 } from "./components/SandboxShell";
 import { SecretGoalRevealOverlay } from "./components/SecretGoalRevealOverlay";
 import { TutorialHelpPanel } from "./components/TutorialHelpPanel";
-import {
-  TutorialPanel,
-  type TutorialJump,
-} from "./components/TutorialPanel";
+import type { TutorialJump } from "./components/TutorialPanel";
 import { TrophyCabinet } from "./components/TrophyCabinet";
 import { WorldDock } from "./components/WorldDock";
 import { CreatureDock } from "./components/CreatureDock";
@@ -271,6 +275,11 @@ import {
 } from "./goals/catalog";
 import { freeWheelDenialForGoal } from "./goals/bodyFit";
 import { BUNDLED_MODELS } from "./library/bundledModels";
+import { loadPipit } from "./library/pipitExperiment";
+import { encodeWeights } from "./library/weightEncoding";
+import { readWorkspaceDrafts, writeBodyDraft, writeCourseDraft, writeDraftRoom, type CourseDraft } from "./library/workspaceDraft";
+import { describeTrainingBody, trainingBodySource, type TrainingBodySource } from "./library/bodySnapshot";
+import type { EliteBundle } from "./brain/adaptElite";
 import {
   bodyFpFromModel,
   designCandidatePool,
@@ -293,19 +302,20 @@ import {
 import {
   listEnvironmentsForUi,
   saveNewEnvironmentPackage,
+  saveEnvironmentRevision,
   type EnvironmentPackage,
 } from "./library/environmentPackages";
 import {
   captureDiscoSetup,
   danceBrainFromSetup,
   deleteDiscoSetup,
-  exportDiscoSetupJson,
+  exportDiscoSetupJson, parseDiscoSetupJson,
   loadDiscoSetups,
   saveDiscoSetup,
   type DiscoSetup,
 } from "./library/discoSetups";
 import {
-  loadNamedRecipes,
+  loadNamedRecipes, saveNamedRecipe, importExperimentPack, parseRecipeJson,
   type TrainingRecipeSave,
 } from "./library/experimentPacks";
 import {
@@ -343,7 +353,9 @@ import type { TaskEpisodeMetrics } from "./brain/taskScore";
 import { evaluateSecretGoals } from "./secrets/eval";
 import {
   listDiscoveries,
-  recordDiscovery,
+  pendingDiscoveryCount,
+  recordDiscoveries,
+  retryPendingDiscoveries,
   type SecretGoalDiscovery,
 } from "./secrets/progress";
 import { SimCanvas } from "./sim/SimCanvas";
@@ -351,7 +363,6 @@ import {
   shapeForDanceDesign,
   shapeForBoxingDesign,
   shapeForJoustingDesign,
-  shapeForDesign,
   Simulation,
   type BoxingMatchResult,
   type JoustMatchResult,
@@ -386,14 +397,19 @@ function ensureAppearance(design: CreatureDesign): CreatureDesign {
 const LANDING_SKILL: SkillId = "walking";
 const LANDING_GOAL: GoalId = "run";
 const LANDING_PRESET = EMPTY_BODY;
+declare const __SOLEMN_BUNDLED_DISCO__: boolean;
+const hasBundledDisco = typeof __SOLEMN_BUNDLED_DISCO__ === "undefined" || __SOLEMN_BUNDLED_DISCO__;
+const TutorialPanel = lazy(() => import("./components/TutorialPanel").then(module => ({ default: module.TutorialPanel })));
 
-export default function App() {
+export default function App({ entry }: { entry?: { room: SandboxTabId; jump?: TutorialJump } }) {
+  const [restored] = useState(readWorkspaceDrafts);
   const simulation = useMemo(() => new Simulation(), []);
   const discoPlayer = useMemo(() => createDiscoAudioPlayer(), []);
   const [ready, setReady] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [bootError, setBootError] = useState<string | null>(null);
   /** Non-fatal banner (import / share failures). */
   const [flashNotice, setFlashNotice] = useState<string | null>(null);
+  const setError = setFlashNotice;
   const [shareDialogOpen, setShareDialogOpen] = useState(false);
   const [shareDialogPhase, setShareDialogPhase] =
     useState<ShareDialogPhase>("confirm");
@@ -402,7 +418,9 @@ export default function App() {
   const [shareBusy, setShareBusy] = useState(false);
   const [shareDialogError, setShareDialogError] = useState<string | null>(null);
   const shareBusyRef = useRef(false);
-  const [mode, setMode] = useState<Mode>("edit");
+  const publicationRef = useRef<{ json: string; key: string; listPublic: boolean } | null>(null);
+  const [listingPending, setListingPending] = useState(false);
+  const [mode, setMode] = useState<Mode>(restored.room === "world" ? "world" : restored.room === "train" ? "sim" : "edit");
   const [tool, setTool] = useState<EditTool>("joint");
   /** G8 — bone tool draws solid struts instead of hinge bones. */
   const [boneRigid, setBoneRigid] = useState(false);
@@ -422,10 +440,10 @@ export default function App() {
   const [snapEnabled, setSnapEnabled] = useState(true);
   /** Edit tab: drop creature idle under gravity to preview natural settle. */
   const [editPhysics, setEditPhysics] = useState(false);
-  const [skill, setSkill] = useState<SkillId>(LANDING_SKILL);
-  const [goalId, setGoalId] = useState<GoalId>(LANDING_GOAL);
+  const [skill, setSkill] = useState<SkillId>(restored.body?.skill ?? LANDING_SKILL);
+  const [goalId, setGoalId] = useState<GoalId>(restored.body?.goal ?? LANDING_GOAL);
   const [design, setDesign] = useState<CreatureDesign>(() =>
-    ensureAppearance(cloneDesign(LANDING_PRESET)),
+    ensureAppearance(cloneDesign(restored.body?.design ?? LANDING_PRESET)),
   );
   const [selection, setSelection] = useState<EditorSelection>(null);
   const [driveMode, setDriveMode] = useState<DriveMode>("idle");
@@ -447,6 +465,7 @@ export default function App() {
     return true;
   });
   const [episodeSeconds, setEpisodeSeconds] = useState<number>(EPISODE_SECONDS);
+  const [comparisonPolicy, setComparisonPolicy] = useState<Genome["replay"]>(undefined);
   const [gaKnobs, setGaKnobs] = useState<GaKnobSet>(() =>
     isFeatureEnabled("trainRecipes") ? loadGaKnobSet() : defaultGaKnobSet(),
   );
@@ -489,9 +508,9 @@ export default function App() {
   const [messyBodies, setMessyBodies] = useState(false);
   const [raycastObservationsOn, setRaycastObservationsOn] = useState(() => {
     try {
-      return localStorage.getItem("freshstart_raycast_obs_v1") === "1";
+      return localStorage.getItem("freshstart_raycast_obs_v1") !== "0";
     } catch {
-      return false;
+      return true;
     }
   });
   const [morphEvolveOn, setMorphEvolveOn] = useState(() => {
@@ -521,16 +540,13 @@ export default function App() {
   const [liveBrain, setLiveBrain] = useState<LiveBrainProbe | null>(null);
   const [evolveProgress, setEvolveProgress] =
     useState<EvolutionProgress>(idleProgress);
-  const [bestGenome, setBestGenome] = useState<{
-    shape: NetworkShape;
-    genome: Genome;
-  } | null>(null);
+  const [bestGenome, setBestGenome] = useState<EliteBundle | null>(restored.body?.brain ?? null);
   const [packages, setPackages] = useState<CreaturePackage[]>([]);
   const [currentSkillOverride, setCurrentSkillOverride] = useState<{
     fp: string;
     placement: SkillPlacement;
   } | null>(null);
-  const [saveName, setSaveName] = useState(LANDING_PRESET.name);
+  const [saveName, setSaveName] = useState(design.name);
   const [savedModels, setSavedModels] = useState<SavedModel[]>([]);
   const [discoTrack, setDiscoTrack] = useState("");
   const [discoGains, setDiscoGains] = useState<DiscoReactivityGains>(() => ({
@@ -613,6 +629,7 @@ export default function App() {
   const curriculumDatasetRef = useRef(new MultiTrackDanceDataset());
   const curriculumRecordingRef = useRef(false);
   const curriculumTrackIdRef = useRef<string | null>(null);
+  const captureEpochRef = useRef(0);
   const discoPlaylistRef = useRef<DiscoPlaylistTrack[]>([]);
   const lookBufRef = useRef(new Float32Array(6));
   /** User environment retained while switching among dedicated skill arenas. */
@@ -684,23 +701,35 @@ export default function App() {
   });
   const [combatRaceGoalId, setCombatRaceGoalId] = useState<GoalId>("sprint");
   const [combatUseCurrentEnv, setCombatUseCurrentEnv] = useState(true);
-  const [savedBrainLabel, setSavedBrainLabel] = useState<string | null>(null);
+  const raceOnDefaultCourse = useRef(false);
+  const [savedBrainLabel, setSavedBrainLabel] = useState<string | null>(restored.body?.brainLabel ?? null);
   const importIntentRef = useRef<"body" | "trained">("trained");
   const [bestEverList, setBestEverList] = useState<BestEverEntry[]>([]);
   const [envDesign, setEnvDesign] = useState<EnvironmentDesign>(() =>
-    flatGroundEnv(),
+    restored.course?.environment ?? flatGroundEnv(),
   );
   const [envPackages, setEnvPackages] = useState<EnvironmentPackage[]>([]);
   /** Saved package driving training; null = unsaved World studio draft. */
   const [activeEnvPackageId, setActiveEnvPackageId] = useState<string | null>(
-    BUILTIN_FLAT_ENV_ID,
+    restored.course ? restored.course.activeId : BUILTIN_FLAT_ENV_ID,
+  );
+  const [sourceEnvPackageId, setSourceEnvPackageId] = useState<string | null>(
+    restored.course ? restored.course.sourceId : BUILTIN_FLAT_ENV_ID,
   );
   const [envUndoCount, setEnvUndoCount] = useState(0);
   const [secretRevealQueue, setSecretRevealQueue] = useState<
     SecretGoalDiscovery[]
   >([]);
   const [discoveries, setDiscoveries] = useState<SecretGoalDiscovery[]>([]);
-  const [sandboxTab, setSandboxTabRaw] = useState<SandboxTabId>("tutorial");
+  const [pendingTrophies, setPendingTrophies] = useState(0);
+  const refreshTrophies = useCallback(() => {
+    retryPendingDiscoveries();
+    setPendingTrophies(pendingDiscoveryCount());
+    setDiscoveries(listDiscoveries());
+  }, []);
+  const [sandboxTab, setSandboxTabRaw] = useState<SandboxTabId>(entry?.room ?? restored.room);
+  const pendingRoom = useRef<SandboxTabId | null>(entry?.room ?? null);
+  const [drawingStarted, setDrawingStarted] = useState(false);
   const lastSandboxModeRef = useRef<SandboxTabId>("edit");
   const setSandboxTab = (tab: SandboxTabId) => {
     if (tab === "edit" || tab === "train" || tab === "world" || tab === "h2h") {
@@ -711,12 +740,15 @@ export default function App() {
   const [hoverHelpEnabled, setHoverHelpEnabled] = useState(() =>
     loadHoverHelpEnabled(),
   );
-  const [tutorialHelpKey, setTutorialHelpKey] = useState<string | null>(null);
+  const [tutorialHelpKey, setTutorialHelpKey] = useState<string | null>(entry?.jump?.helpKey ?? null);
   const [tutorialResume, setTutorialResume] = useState<{
     chapterId: string;
     view: "guided" | "quickstart";
-  } | null>(null);
-  const [dockCollapsed, setDockCollapsed] = useState(false);
+  } | null>(entry?.jump ?? null);
+  const dockCollapsed = false;
+  const [courseFrameRequest, setCourseFrameRequest] = useState(0);
+  const [courseFrameTarget, setCourseFrameTarget] = useState<'course' | 'spawn'>('course');
+  const [spawnOffscreen, setSpawnOffscreen] = useState(false);
   const [feelNotesOpen, setFeelNotesOpen] = useState(false);
   const [trainMoreOpen, setTrainMoreOpen] = useState(false);
   const [statsOpen, setStatsOpen] = useState(
@@ -735,7 +767,7 @@ export default function App() {
   const [perfFrameMs, setPerfFrameMs] = useState(0);
   const [immersive, setImmersive] = useState(false);
   /** Edit menu creature picker: `pkg:id` | `custom`. */
-  const [selectedCreatureKey, setSelectedCreatureKey] = useState("custom");
+  const [selectedCreatureKey, setSelectedCreatureKey] = useState(restored.body?.bodyKey ?? "custom");
   const [worldLibOpen, setWorldLibOpen] = useState(true);
   const [envTool, setEnvTool] = useState<EnvTool>("select");
   const [envSelection, setEnvSelection] = useState<EnvSelectionList>([]);
@@ -764,8 +796,12 @@ export default function App() {
   const discoAutoTickRef = useRef(createDiscoAutoTickState());
   const discoSlotsRef = useRef(discoSlots);
   const discoRoutingRef = useRef(discoRouting);
-  const undoStackRef = useRef<CreatureDesign[]>([]);
-  const envUndoStackRef = useRef<EnvironmentDesign[]>([]);
+  const undoStackRef = useRef<{
+    design: CreatureDesign; elite: EliteBundle | null; label: string | null;
+    bodyKey: string; baseline: string; drive: DriveMode; startFrom: GaKnobSet["startFrom"];
+    progress: EvolutionProgress;
+  }[]>([]);
+  const envUndoStackRef = useRef<CourseDraft[]>([]);
   const envDesignRef = useRef(envDesign);
   designRef.current = design;
   sandboxTabRef.current = sandboxTab;
@@ -778,6 +814,23 @@ export default function App() {
   discoSlotsRef.current = discoSlots;
   discoRoutingRef.current = discoRouting;
   envDesignRef.current = envDesign;
+  const reportDraftFailure = useCallback((err: unknown) => {
+    setFlashNotice(`Draft could not be saved in this browser. Export from the inspector to keep your work. ${err instanceof Error ? err.message : ''}`.trim());
+  }, []);
+  useEffect(() => {
+    try { writeBodyDraft({design, brain: bestGenome, brainLabel: savedBrainLabel, bodyKey: selectedCreatureKey, goal: goalId, skill}); }
+    catch (err) { reportDraftFailure(err); }
+  }, [design, bestGenome, savedBrainLabel, selectedCreatureKey, goalId, skill, reportDraftFailure]);
+  useEffect(() => {
+    if (preSpecialEnvRef.current) return;
+    try { writeCourseDraft({environment: courseBaseEnvRef.current ?? envDesign,
+      activeId: activeEnvPackageId, sourceId: sourceEnvPackageId}); }
+    catch (err) { reportDraftFailure(err); }
+  }, [envDesign, activeEnvPackageId, sourceEnvPackageId, courseCurriculumOn, reportDraftFailure]);
+  useEffect(() => {
+    if (sandboxTab !== "edit" && sandboxTab !== "world" && sandboxTab !== "train") return;
+    try { writeDraftRoom(sandboxTab); } catch { /* The document writers report storage failures. */ }
+  }, [sandboxTab]);
   const activeTask = getGoal(goalId).task;
   const activeTaskRef = useRef(activeTask);
   activeTaskRef.current = activeTask;
@@ -794,42 +847,51 @@ export default function App() {
   }, []);
   const persistLibraryModel = useCallback(
     (opts: Parameters<typeof saveModel>[0]): boolean => {
-      const existing = findSavedModelByName(opts.name);
-      if (existing) {
-        const ok = window.confirm(
-          `A trained creature named "${existing.name}" already exists. Overwrite it?\n\nCancel keeps the old one. Rename it in Library first if you want to keep both.`,
-        );
-        if (!ok) return false;
-        if (!replaceSavedModel(existing.id, opts)) saveModel(opts);
-      } else {
-        saveModel(opts);
+      try {
+        const existing = findSavedModelByName(opts.name);
+        if (existing) {
+          const ok = window.confirm(
+            `A trained creature named "${existing.name}" already exists. Overwrite it?\n\nCancel keeps the old one. Rename it in Library first if you want to keep both.`,
+          );
+          if (!ok) return false;
+          if (!replaceSavedModel(existing.id, opts)) saveModel(opts);
+        } else {
+          saveModel(opts);
+        }
+        refreshModels();
+        return true;
+      } catch (err) {
+        setFlashNotice(err instanceof Error ? err.message : String(err));
+        return false;
       }
-      refreshModels();
-      return true;
     },
     [refreshModels],
   );
-  const applySavedPhaseClock = useCallback((hz: number | undefined) => {
-    if (typeof hz !== "number" || !Number.isFinite(hz)) return;
-    setGaKnobs((k) => ({
-      ...k,
-      phaseClockHz: clampPhaseClockHz(hz),
-    }));
-  }, []);
   const refreshEnvPackages = useCallback(() => {
     if (isFeatureEnabled("environmentsRepo")) {
       setEnvPackages(listEnvironmentsForUi());
     }
   }, []);
+  const restoreEvaluation = (evaluation: EvaluationSettings, task: TaskId, shape: NetworkShape) => {
+    simulation.applyEvaluation(evaluation);
+    setBrainHz(evaluation.brainHz);
+    setAntiScoot(evaluation.antiScoot);
+    setEpisodeSeconds(evaluation.episodeSeconds);
+    setGoalPriorities(evaluation.priorities ?? { distance: 0, speed: 0, upright: 0, dontFall: 0 });
+    setGaKnobs(k => ({ ...k, phaseClockHz: evaluation.phaseClockHz,
+      episodeSeconds: evaluation.episodeSeconds, stopAfterFall: evaluation.stopAfterFall }));
+    if (obsPackFamily(task) === "loco") {
+      const rays = isRaycastObservationCount(shape.inputCount);
+      setRaycastObservationsOn(rays);
+      simulation.setRaycastObservations(rays);
+    }
+  };
   useEffect(() => {
     refreshPackages();
     refreshModels();
     refreshEnvPackages();
     if (isFeatureEnabled("bestEverLedger")) {
       setBestEverList(loadBestEver());
-    }
-    if (isFeatureEnabled("secretGoals") || isFeatureEnabled("discoveryUi")) {
-      setDiscoveries(listDiscoveries());
     }
     if (isFeatureEnabled("experimentPacks")) {
       setNamedRecipes(loadNamedRecipes());
@@ -838,11 +900,24 @@ export default function App() {
       setDiscoSetups(loadDiscoSetups());
     }
   }, [refreshPackages, refreshModels, refreshEnvPackages]);
+  useEffect(() => {
+    if (!isFeatureEnabled("secretGoals") && !isFeatureEnabled("discoveryUi")) return;
+    refreshTrophies();
+    const changed = (event: StorageEvent) => {
+      if (event.key === null || event.key === "freshstart_secret_discoveries_v1") refreshTrophies();
+    };
+    window.addEventListener("focus", refreshTrophies);
+    window.addEventListener("storage", changed);
+    return () => {
+      window.removeEventListener("focus", refreshTrophies);
+      window.removeEventListener("storage", changed);
+    };
+  }, [refreshTrophies]);
 
   useEffect(() => {
-    saveActiveSkill(LANDING_SKILL);
-    saveActiveGoalId(LANDING_GOAL);
-  }, []);
+    saveActiveSkill(skill);
+    saveActiveGoalId(goalId);
+  }, [skill, goalId]);
 
   useEffect(() => {
     if (!isFeatureEnabled("trainRecipes")) return;
@@ -860,29 +935,56 @@ export default function App() {
     simulation.setAntiScoot(antiScoot);
   }, [ready, antiScoot, simulation]);
 
-  /** Prefetch bundled disco track once physics is ready. */
+  const stopCurriculumRecord = useCallback(() => {
+    captureEpochRef.current++;
+    curriculumRecordingRef.current = false;
+    curriculumTrackIdRef.current = null;
+    setCurriculumRecording(false);
+  }, []);
+
+  const stopTrackRecordings = useCallback(() => {
+    stopCurriculumRecord();
+    discoRecordingRef.current = false;
+    setDiscoRecording(false);
+  }, [stopCurriculumRecord]);
+
+  const syncDiscoTrack = useCallback(() => {
+    setDiscoPlaylistActiveId(discoPlayer.isLoading() ? null : discoPlayer.trackId());
+    setDiscoTrack(discoPlayer.trackName());
+    setDiscoPlaying(discoPlayer.isPlaying());
+    setDiscoTrackTime(discoPlayer.currentTime());
+    const duration = discoPlayer.duration();
+    setDiscoTrackDuration(Number.isFinite(duration) ? duration : 0);
+  }, [discoPlayer]);
+
+  const loadDiscoFile = useCallback(async (file: File, id?: string) => {
+    if (curriculumRecordingRef.current || discoRecordingRef.current) setFlashNotice("Recording stopped when the track changed.");
+    stopTrackRecordings();
+    const loading = discoPlayer.loadFile(file, id);
+    syncDiscoTrack();
+    try {
+      if (await loading) syncDiscoTrack();
+    } catch (error) {
+      syncDiscoTrack();
+      setFlashNotice(error instanceof Error ? error.message : String(error));
+    }
+  }, [discoPlayer, stopTrackRecordings, syncDiscoTrack]);
+
+  const playDiscoTrack = useCallback(async () => {
+    const started = await discoPlayer.play();
+    setDiscoPlaying(discoPlayer.isPlaying());
+    return started;
+  }, [discoPlayer]);
+
   useEffect(() => {
-    if (!ready || !isFeatureEnabled("discoMode")) return;
-    let cancelled = false;
-    void (async () => {
-      try {
-        await discoPlayer.loadUrl(
-          DEFAULT_DISCO_TRACK_URL,
-          DEFAULT_DISCO_TRACK_NAME,
-        );
-        if (cancelled) return;
-        setDiscoTrack(DEFAULT_DISCO_TRACK_NAME);
-        setDiscoTrackTime(0);
-        const d = discoPlayer.duration();
-        setDiscoTrackDuration(Number.isFinite(d) ? d : 0);
-      } catch (err) {
-        console.warn("Default disco track missing or failed to load", err);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [ready, discoPlayer]);
+    if (!hasBundledDisco || !ready || skill !== "disco" || sandboxTab !== "train" ||
+        discoPlayer.hasTrack() || discoPlayer.isLoading() || !isFeatureEnabled("discoMode")) return;
+    const abort = new AbortController();
+    void discoPlayer.loadUrl(DEFAULT_DISCO_TRACK_URL, DEFAULT_DISCO_TRACK_NAME, abort.signal)
+      .then(loaded => { if (loaded) syncDiscoTrack(); })
+      .catch(error => { if (!abort.signal.aborted) setFlashNotice(String(error)); });
+    return () => abort.abort();
+  }, [ready, skill, sandboxTab, discoPlayer, syncDiscoTrack]);
   useEffect(() => {
     if (!isFeatureEnabled("environmentsRepo")) return;
     const theme = THEME_CSS[envDesign.theme];
@@ -954,20 +1056,17 @@ export default function App() {
       generation: snap.generation,
     });
     if (ids.length === 0) return;
-    const fresh: SecretGoalDiscovery[] = [];
-    for (const id of ids) {
-      const entry: SecretGoalDiscovery = {
+    const fresh = recordDiscoveries(ids.map(id => ({
         secretGoalId: id,
         discoveredAt: new Date().toISOString(),
         modelName: snap.design.name || "Creature",
         activeTask: snap.task,
         context: snap.context,
         generation: snap.generation,
-      };
-      if (recordDiscovery(entry)) fresh.push(entry);
-    }
+    })));
     if (fresh.length === 0) return;
     setSecretRevealQueue((q) => [...q, ...fresh]);
+    setPendingTrophies(pendingDiscoveryCount());
     setDiscoveries(listDiscoveries());
   }, [finalizeAndMaybeDownloadTelemetry]);
   useEffect(() => {
@@ -1110,6 +1209,12 @@ export default function App() {
   }, [captureLiveElite, simulation]);
   /** World tab — env studio preview on SimCanvas (no train dock). */
   const enterWorld = useCallback(() => {
+    if (courseBaseEnvRef.current) {
+      setEnvDesign(courseBaseEnvRef.current);
+      courseBaseEnvRef.current = null;
+      setCourseCurriculumOn(false);
+      setCourseStageIndex(0);
+    }
     const elite = captureLiveElite();
     if (!elite) {
       setEvolveProgress(idleProgress());
@@ -1127,11 +1232,6 @@ export default function App() {
     setSandboxTab("world");
   }, [captureLiveElite, simulation]);
 
-  useEffect(() => {
-    if (!hasCreature && mode === "sim") {
-      returnToEdit();
-    }
-  }, [hasCreature, mode, returnToEdit]);
   /** Spawn staged dancer slot(s). One dancer is enough; audio applies only while dancing. */
   const syncMultiDisco = useCallback(() => {
     if (!isFeatureEnabled("multiDisco")) return false;
@@ -1212,7 +1312,7 @@ export default function App() {
     }
     simulation.audioLookaheadProvider = () => {
       if (!isFeatureEnabled("discoDanceCurriculum")) return null;
-      const id = discoPlaylistActiveId;
+      const id = discoPlayer.trackId();
       const track = discoPlaylistRef.current.find((t) => t.id === id);
       if (!track?.analysis) return null;
       const t = discoPlayer.currentTime();
@@ -1221,7 +1321,7 @@ export default function App() {
     return () => {
       simulation.audioLookaheadProvider = null;
     };
-  }, [discoPlayer, discoPlaylistActiveId, simulation]);
+  }, [discoPlayer, simulation]);
 
   useEffect(() => {
     if (!isFeatureEnabled("discoDanceLearn")) return;
@@ -1233,7 +1333,7 @@ export default function App() {
         muscles,
         payload.muscleDrives,
       );
-      if (discoRecordingRef.current) {
+      if (discoRecordingRef.current && discoPlayer.isPlaying()) {
         discoRecordBufRef.current.pushSample(payload.obs, channels);
         setDiscoRecordCount(discoRecordBufRef.current.sampleCount);
         setDiscoRecordDuration(discoRecordBufRef.current.durationSec);
@@ -1241,18 +1341,20 @@ export default function App() {
       if (
         isFeatureEnabled("discoDanceCurriculum") &&
         curriculumRecordingRef.current &&
-        curriculumTrackIdRef.current
+        curriculumTrackIdRef.current && discoPlayer.isPlaying() &&
+        curriculumTrackIdRef.current === discoPlayer.trackId()
       ) {
         const track = discoPlaylistRef.current.find(
           (t) => t.id === curriculumTrackIdRef.current,
         );
+        if (!track?.analysis) return;
         const primary = discoSlotsRef.current.find(
           (s) => s !== null && s.design.joints.length > 0,
         );
         const body = primary?.design ?? designRef.current;
         curriculumDatasetRef.current.appendSamples(
           curriculumTrackIdRef.current,
-          track?.name ?? "track",
+          track.name,
           bodyFingerprint(body),
           payload.obs,
           channels,
@@ -1264,7 +1366,7 @@ export default function App() {
     return () => {
       simulation.discoSampleHook = null;
     };
-  }, [simulation]);
+  }, [discoPlayer, simulation]);
 
   useEffect(() => {
     return () => {
@@ -1315,6 +1417,7 @@ export default function App() {
         d > 0 &&
         t >= d - 0.05
       ) {
+        stopTrackRecordings();
         setDiscoPlaying(false);
         return;
       }
@@ -1325,7 +1428,7 @@ export default function App() {
       alive = false;
       cancelAnimationFrame(raf);
     };
-  }, [discoPlaying, discoPlayer]);
+  }, [discoPlaying, discoPlayer, stopTrackRecordings]);
 
   /** Slot content signature — ignores offsetX so grab/drop does not respawn. */
   const discoStageKey = useMemo(
@@ -1440,6 +1543,7 @@ export default function App() {
   }, [discoPlayer, discoPuppetMode, simulation, syncMultiDisco]);
 
   const stopDiscoDrive = useCallback(() => {
+    stopTrackRecordings();
     discoPlayer.pause();
     setDiscoPlaying(false);
     setDriveMode("idle");
@@ -1449,7 +1553,7 @@ export default function App() {
     setDiscoRecording(false);
     setDiscoFreestyle(false);
     // Keep staged dancers on the floor; drives go silent via driveModeRef.
-  }, [discoPlayer, simulation]);
+  }, [discoPlayer, simulation, stopTrackRecordings]);
 
   const activeDiscoDesign = useCallback((): CreatureDesign => {
     const primary = discoSlotsRef.current.find(
@@ -1545,17 +1649,16 @@ export default function App() {
     setDesign(body);
     simulation.loadDesign(body);
     simulation.setDiscoPuppetMode(discoPuppetMode);
+    simulation.setTask("dance");
     simulation.setBrain(danceGenome.shape, danceGenome.genome.weights);
     setDriveMode("brain");
     driveModeRef.current = "brain";
     simulation.driveMode = "brain";
     setDiscoFreestyle(true);
-    if (!discoPlayer.isPlaying()) {
-      discoPlayer.play();
-      setDiscoPlaying(true);
-    }
+    if (!discoPlayer.isPlaying()) void playDiscoTrack();
   }, [
     activeDiscoDesign,
+    playDiscoTrack,
     danceGenome,
     discoPlayer,
     discoPuppetMode,
@@ -1633,7 +1736,9 @@ export default function App() {
       greenscreen: discoGreenscreen,
       ballX: discoBallPos.x,
       ballY: discoBallPos.y,
-      slots: discoSlots,
+      slots: discoSlots.some(Boolean) || !activeDiscoDesign().joints.length ? discoSlots : [
+        { design: activeDiscoDesign(), label: activeDiscoDesign().name },
+      ],
       trackHint: discoTrack.trim() || undefined,
       danceBrain: danceGenome
         ? {
@@ -1644,14 +1749,14 @@ export default function App() {
           }
         : undefined,
     });
-    saveDiscoSetup(setup);
-    refreshDiscoSetups();
     if (isFeatureEnabled("jsonImportExport")) {
       downloadText(
         `${name.trim().replace(/\s+/g, "_")}_disco_setup.json`,
         exportDiscoSetupJson(setup),
       );
     }
+    try { saveDiscoSetup(setup); refreshDiscoSetups(); }
+    catch (err) { setFlashNotice(err instanceof Error ? err.message : String(err)); }
   }, [
     danceGenome,
     danceStage,
@@ -1671,15 +1776,8 @@ export default function App() {
     refreshDiscoSetups,
   ]);
 
-  const loadDiscoSetupById = useCallback(
-    (id: string) => {
-      if (!isFeatureEnabled("discoSetups")) return;
-      const setup = loadDiscoSetups().find((s) => s.id === id);
-      if (!setup) {
-        setError("Disco setup not found.");
-        refreshDiscoSetups();
-        return;
-      }
+  const applyDiscoSetup = useCallback(
+    (setup: DiscoSetup) => {
       if (discoFreestyle) {
         setDiscoFreestyle(false);
         simulation.clearBrain();
@@ -1730,8 +1828,13 @@ export default function App() {
         setDanceStage("imitate");
       }
     },
-    [discoFreestyle, refreshDiscoSetups, simulation],
+    [discoFreestyle, simulation],
   );
+  const loadDiscoSetupById = (id: string) => {
+    const setup = loadDiscoSetups().find(item => item.id === id);
+    if (setup) applyDiscoSetup(setup);
+    else setFlashNotice("This Disco setup is unavailable.");
+  };
 
   const deleteDiscoSetupById = useCallback(
     (id: string) => {
@@ -1743,30 +1846,31 @@ export default function App() {
       ) {
         return;
       }
-      deleteDiscoSetup(id);
-      refreshDiscoSetups();
+      try { deleteDiscoSetup(id); refreshDiscoSetups(); }
+      catch (err) { setFlashNotice(err instanceof Error ? err.message : String(err)); }
     },
     [discoSetups, refreshDiscoSetups],
   );
 
   const addCurriculumFiles = useCallback((files: File[]) => {
-    setDiscoPlaylist((prev) => {
-      const next = addPlaylistFiles(prev, files);
-      if (prev.length === 0 && next.length > 0) {
-        const id = next[next.length - 1]!.id;
-        queueMicrotask(() => setDiscoPlaylistActiveId(id));
-      }
-      return next;
-    });
-  }, []);
+    const previous = discoPlaylistRef.current;
+    const next = addPlaylistFiles(previous, files);
+    discoPlaylistRef.current = next;
+    setDiscoPlaylist(next);
+    if (!previous.length && next[0]?.file) void loadDiscoFile(next[0].file, next[0].id);
+  }, [loadDiscoFile]);
 
   const removeCurriculumTrack = useCallback((id: string) => {
-    setDiscoPlaylist((prev) => removePlaylistTrack(prev, id));
+    if (curriculumTrackIdRef.current === id || discoPlayer.trackId() === id) stopTrackRecordings();
+    discoPlayer.removeTrack(id);
+    syncDiscoTrack();
+    const next = removePlaylistTrack(discoPlaylistRef.current, id);
+    discoPlaylistRef.current = next;
+    setDiscoPlaylist(next);
     curriculumDatasetRef.current.clearTrack(id);
     setCurriculumSamples(curriculumDatasetRef.current.sampleCount());
     setCurriculumDuration(curriculumDatasetRef.current.durationSec());
-    setDiscoPlaylistActiveId((cur) => (cur === id ? null : cur));
-  }, []);
+  }, [discoPlayer, stopTrackRecordings, syncDiscoTrack]);
 
   const analyzeCurriculumAll = useCallback(async () => {
     if (!isFeatureEnabled("discoDanceCurriculum")) return;
@@ -1802,52 +1906,25 @@ export default function App() {
     }
   }, []);
 
-  const selectCurriculumTrack = useCallback(
-    async (id: string) => {
-      setDiscoPlaylistActiveId(id);
-      const track = discoPlaylistRef.current.find((t) => t.id === id);
-      if (!track?.file) return;
-      try {
-        await discoPlayer.loadFile(track.file);
-        setDiscoTrack(track.name);
-        setDiscoPlaying(false);
-        setDiscoTrackTime(0);
-        const d = discoPlayer.duration();
-        setDiscoTrackDuration(Number.isFinite(d) ? d : 0);
-      } catch (err) {
-        setError(err instanceof Error ? err.message : String(err));
-      }
-    },
-    [discoPlayer],
-  );
+  const selectCurriculumTrack = useCallback((id: string) => {
+    const track = discoPlaylistRef.current.find(t => t.id === id);
+    if (track?.file) void loadDiscoFile(track.file, id);
+  }, [loadDiscoFile]);
 
-  const startCurriculumRecord = useCallback(() => {
-    if (!isFeatureEnabled("discoDanceCurriculum") || !discoSoloOk) return;
-    const id = discoPlaylistActiveId;
-    if (!id) {
-      setError("Select a playlist track to record.");
+  const startCurriculumRecord = useCallback(async () => {
+    if (!isFeatureEnabled("discoDanceCurriculum") || !discoSoloOk || discoPlayer.isLoading()) return;
+    const id = discoPlayer.trackId();
+    if (!id || !discoPlaylistRef.current.find(t => t.id === id)?.analysis) {
+      setFlashNotice("Load and analyze the playlist track before recording.");
       return;
     }
-    const track = discoPlaylistRef.current.find((t) => t.id === id);
-    if (!track?.analysis) {
-      setError("Analyze the track before curriculum record.");
-      return;
-    }
+    const epoch = captureEpochRef.current;
+    if (!await playDiscoTrack() || epoch !== captureEpochRef.current || discoPlayer.trackId() !== id) return;
+    if (driveModeRef.current !== "disco") beginDiscoDrive();
     curriculumTrackIdRef.current = id;
     curriculumRecordingRef.current = true;
     setCurriculumRecording(true);
-    if (driveModeRef.current !== "disco") beginDiscoDrive();
-    if (!discoPlayer.isPlaying()) {
-      discoPlayer.play();
-      setDiscoPlaying(true);
-    }
-  }, [beginDiscoDrive, discoPlayer, discoPlaylistActiveId, discoSoloOk]);
-
-  const stopCurriculumRecord = useCallback(() => {
-    curriculumRecordingRef.current = false;
-    curriculumTrackIdRef.current = null;
-    setCurriculumRecording(false);
-  }, []);
+  }, [beginDiscoDrive, discoPlayer, discoSoloOk, playDiscoTrack]);
 
   const learnCurriculum = useCallback(async () => {
     if (!isFeatureEnabled("discoDanceCurriculum") || !discoSoloOk) return;
@@ -1944,6 +2021,7 @@ export default function App() {
         genome: result.best,
       });
       setDanceStage("refine");
+      simulation.setTask("dance");
       simulation.setBrain(result.shape, result.best.weights);
       simulation.setDiscoPuppetMode(discoPuppetMode);
       setDriveMode("brain");
@@ -1994,6 +2072,7 @@ export default function App() {
   /** Enter the Disco skill arena (env + sim viewport). Audio optional until Start dancing. */
   const enterDiscoSkill = useCallback(() => {
     captureLiveElite();
+    simulation.setTask("dance");
     if (simulation.isHeadToHead) simulation.abortHeadToHead();
     setH2hRunning(false);
     setH2hProgress(null);
@@ -2165,6 +2244,7 @@ export default function App() {
       setDesign(body);
       simulation.loadDesign(body);
       simulation.setDiscoPuppetMode(discoPuppetMode);
+      simulation.setTask("dance");
       simulation.setBrain(seed.shape, seed.weights);
       setDriveMode("brain");
       driveModeRef.current = "brain";
@@ -2184,21 +2264,26 @@ export default function App() {
 
   const commitDesign = useCallback(
     (next: CreatureDesign) => {
-      undoStackRef.current.push(cloneDesign(designRef.current));
+      const promoted = simulation.isEvolving ? simulation.abortLiveEvolve() : null;
+      undoStackRef.current.push({
+        design: cloneDesign(designRef.current), elite: structuredClone(promoted ?? bestGenomeRef.current),
+        label: savedBrainLabelRef.current, bodyKey: selectedCreatureKey, baseline: designBaselineRef.current,
+        drive: driveModeRef.current, startFrom: gaKnobs.startFrom,
+        progress: {...evolveProgress, running: false},
+      });
       if (undoStackRef.current.length > MAX_UNDO) {
         undoStackRef.current.shift();
       }
       setUndoCount(undoStackRef.current.length);
       const applied = ensureAppearance(next);
-      const promoted = simulation.isEvolving
-        ? simulation.abortLiveEvolve()
-        : null;
+      setSelectedCreatureKey("custom");
       setDesign(applied);
       const adapted = adaptEliteToDesign(
         promoted ?? bestGenomeRef.current,
         applied,
         {
           task: activeTaskRef.current,
+          sourceDesign: designRef.current,
           raycast:
             isFeatureEnabled("raycastObservations") && raycastObservationsOn,
         },
@@ -2240,7 +2325,7 @@ export default function App() {
         }
       }
     },
-    [raycastObservationsOn, simulation],
+    [raycastObservationsOn, simulation, selectedCreatureKey, gaKnobs.startFrom, evolveProgress],
   );
 
   const applyFootMass = useCallback(
@@ -2274,71 +2359,59 @@ export default function App() {
     const prev = undoStackRef.current.pop();
     if (!prev) return;
     setUndoCount(undoStackRef.current.length);
-    const promoted = simulation.isEvolving
-      ? simulation.abortLiveEvolve()
-      : null;
-    setDesign(prev);
-    const adapted = adaptEliteToDesign(
-      promoted ?? bestGenomeRef.current,
-      prev,
-      {
-        task: activeTaskRef.current,
-        raycast:
-          isFeatureEnabled("raycastObservations") && raycastObservationsOn,
-      },
-    );
-    if (adapted) {
-      setBestGenome(adapted);
-    } else {
-      setBestGenome(null);
-      setEvolveProgress(idleProgress());
-      simulation.clearBrain();
-      setGaKnobs((prev) =>
-        prev.startFrom === "best_of_run"
-          ? { ...prev, startFrom: "fresh" }
-          : prev,
-      );
-      if (driveModeRef.current === "brain") {
-        setDriveMode("idle");
-        simulation.driveMode = "idle";
-      }
-    }
-  }, [raycastObservationsOn, simulation]);
+    if (simulation.isEvolving) simulation.abortLiveEvolve();
+    designRef.current = prev.design;
+    setDesign(prev.design);
+    setSaveName(prev.design.name);
+    setSelectedCreatureKey(prev.bodyKey);
+    designBaselineRef.current = prev.baseline;
+    bestGenomeRef.current = prev.elite;
+    setBestGenome(prev.elite);
+    setSavedBrainLabel(prev.label);
+    setEvolveProgress(prev.progress);
+    setGaKnobs(current => ({...current, startFrom: prev.startFrom}));
+    setDriveMode(prev.drive);
+    simulation.driveMode = prev.drive;
+    if (prev.elite) simulation.setBrain(prev.elite.shape, prev.elite.genome.weights);
+    else simulation.clearBrain();
+    setSelection(null);
+  }, [simulation]);
   const commitEnv = useCallback(
     (
       next: EnvironmentDesign,
       opts?: { packageId?: string | null },
     ) => {
-      envUndoStackRef.current.push(cloneEnvironment(envDesignRef.current));
-      if (envUndoStackRef.current.length > MAX_UNDO) {
-        envUndoStackRef.current.shift();
-      }
+      const previous = courseBaseEnvRef.current ?? envDesignRef.current;
+      if (!opts) next = reconcileMarkerStages(previous, next);
+      envUndoStackRef.current.push({environment: cloneEnvironment(previous),
+        sourceId: sourceEnvPackageId, activeId: activeEnvPackageId});
+      if (envUndoStackRef.current.length > MAX_UNDO) envUndoStackRef.current.shift();
       setEnvUndoCount(envUndoStackRef.current.length);
-      setEnvDesign(cloneEnvironment(next));
-      if (opts && "packageId" in opts) {
-        setActiveEnvPackageId(opts.packageId ?? null);
-      } else {
-        setActiveEnvPackageId(null);
-      }
+      courseBaseEnvRef.current = null;
+      setCourseCurriculumOn(false);
+      setCourseStageIndex(0);
+      envDesignRef.current = cloneEnvironment(next);
+      setEnvDesign(envDesignRef.current);
+      setActiveEnvPackageId(opts?.packageId ?? null);
+      if (opts && "packageId" in opts) setSourceEnvPackageId(opts.packageId ?? null);
     },
-    [],
+    [activeEnvPackageId, sourceEnvPackageId],
   );
   const undoEnv = useCallback(() => {
     const prev = envUndoStackRef.current.pop();
     if (!prev) return;
+    courseBaseEnvRef.current = null;
+    setCourseCurriculumOn(false);
+    setCourseStageIndex(0);
     setEnvUndoCount(envUndoStackRef.current.length);
-    setEnvDesign(prev);
-    setActiveEnvPackageId(null);
+    envDesignRef.current = prev.environment;
+    setEnvDesign(prev.environment);
+    setActiveEnvPackageId(prev.activeId);
+    setSourceEnvPackageId(prev.sourceId);
     setEnvSelection([]);
   }, []);
-  const courseBaseForResolve = useCallback((): EnvironmentDesign | null => {
-    if (courseBaseEnvRef.current) return courseBaseEnvRef.current;
-    if (activeEnvPackageId) {
-      const pkg = envPackages.find((p) => p.id === activeEnvPackageId);
-      if (pkg) return pkg.environment;
-    }
-    return envDesign;
-  }, [activeEnvPackageId, envDesign, envPackages]);
+  const courseBaseForResolve = useCallback((): EnvironmentDesign =>
+    courseBaseEnvRef.current ?? envDesign, [envDesign]);
 
   /** Apply a curriculum stage window onto the active course package / draft. */
   const applyCourseStage = useCallback(
@@ -2354,9 +2427,9 @@ export default function App() {
           ? envPackages.find((p) => p.id === packageId)?.environment
           : null) ??
         envDesign;
-      courseBaseEnvRef.current = cloneEnvironment(base);
       const curriculum = resolveCourseCurriculum(packageId, base);
       if (!curriculum) return false;
+      courseBaseEnvRef.current = cloneEnvironment(base);
       const idx = clampCourseStageIndex(curriculum, stageIndex);
       const staged = applyCourseCurriculumStage(curriculum, idx);
       setEnvDesign(staged);
@@ -2374,7 +2447,8 @@ export default function App() {
   /** Apply a saved package as the active training / studio environment. */
   const applyTrainingEnv = useCallback(
     (pkg: EnvironmentPackage) => {
-      courseBaseEnvRef.current = cloneEnvironment(pkg.environment);
+      commitEnv(pkg.environment, {packageId: pkg.id});
+      setEnvSelection([]);
       const curriculum = resolveCourseCurriculum(pkg.id, pkg.environment);
       if (courseCurriculumOn && curriculum) {
         applyCourseStage(pkg.id, 0, {
@@ -2384,12 +2458,8 @@ export default function App() {
         setCourseCurriculumOn(true);
         return;
       }
-      setEnvDesign(cloneEnvironment(pkg.environment));
-      setActiveEnvPackageId(pkg.id);
-      setEnvSelection([]);
-      setCourseStageIndex(0);
     },
-    [applyCourseStage, courseCurriculumOn],
+    [applyCourseStage, commitEnv, courseCurriculumOn],
   );
   const deleteEnvSelected = useCallback(() => {
     if (envSelection.length === 0) return;
@@ -2434,7 +2504,7 @@ export default function App() {
       })
       .catch((err: unknown) => {
         if (!cancelled)
-          setError(err instanceof Error ? err.message : String(err));
+          setBootError(err instanceof Error ? err.message : String(err));
       });
     return () => {
       cancelled = true;
@@ -2451,16 +2521,10 @@ export default function App() {
   }, [gaKnobs.phaseClockHz, simulation]);
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (mode !== "edit" || editPhysics) return;
+      if (sandboxTab !== "edit" || mode !== "edit" || editPhysics || document.querySelector("dialog[open], [role=dialog][aria-modal=true]")) return;
       const target = e.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === "INPUT" ||
-          target.tagName === "TEXTAREA" ||
-          target.isContentEditable)
-      ) {
-        return;
-      }
+      if (!target || target.isContentEditable || target.closest("input, textarea, select, [role=textbox]") ||
+          (target !== document.body && !target.closest(".viewport-stage, .studio-transport"))) return;
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
       const multi = isFeatureEnabled("editorMultiSelectTransforms");
@@ -2515,7 +2579,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [mode, undo, editPhysics, design, selection, commitDesign]);
+  }, [sandboxTab, mode, undo, editPhysics, design, selection, commitDesign]);
   const selectGoal = (id: GoalId) => {
     const task = getGoal(id).task;
     const deny = freeWheelDenialForGoal(designRef.current, task);
@@ -2847,7 +2911,7 @@ export default function App() {
     maybeTransferWorkspaceElite(fromTask, preferred.task);
   };
   /** Spawn `next` (or the current design) in the sim without changing tabs. */
-  const syncDesignToSim = (designOverride?: CreatureDesign) => {
+  const syncDesignToSim = (designOverride?: CreatureDesign, useRecordedBody = true) => {
     const next = designOverride ?? design;
     if (next.joints.length === 0) return false;
     if (!simulation.world) return false;
@@ -2865,9 +2929,22 @@ export default function App() {
       setJoustingProgress(null);
       setLiveBrain(null);
       simulation.setTask(activeTask);
-      simulation.loadDesign(next);
+      const recorded = useRecordedBody ? elite?.genome.replay : undefined;
+      simulation.loadDesign(recorded?.task === activeTask ? recorded.design : next);
       setManualDrives(simulation.manualDrives.slice());
       setMode("sim");
+      if (!useRecordedBody) {
+        simulation.driveMode = "idle";
+        setDriveMode("idle");
+        return true;
+      }
+      if (recorded?.task === activeTask) {
+        simulation.applyEvaluation(recorded.evaluation);
+        simulation.setBrain(recorded.shape, recorded.weights);
+        setDriveMode("brain");
+        simulation.driveMode = "brain";
+        return true;
+      }
       const adapted = adaptEliteToDesign(elite, next, {
         task: activeTaskRef.current,
         raycast:
@@ -2902,7 +2979,10 @@ export default function App() {
       denyLoad("Add at least one joint before enabling physics.");
       return;
     }
-    if (syncDesignToSim(design)) {
+    if (syncDesignToSim(design, false)) {
+      simulation.driveMode = "idle";
+      driveModeRef.current = "idle";
+      setDriveMode("idle");
       setEditPhysics(true);
       setSandboxTab("edit");
       simulation.timeScale = observeSpeed;
@@ -2926,6 +3006,19 @@ export default function App() {
     if (syncDesignToSim(next)) setSandboxTab("train");
   };
   const onSandboxTabChange = (tab: SandboxTabId) => {
+    if (raceOnDefaultCourse.current && (tab === "edit" || tab === "world" || tab === "train")) {
+      simulation.abortHeadToHead();
+      setH2hRunning(false);
+      setH2hProgress(null);
+      simulation.setEnvironment(envDesignRef.current);
+      raceOnDefaultCourse.current = false;
+    }
+    pendingRoom.current = null;
+    if (tab !== "tutorial" && !ready) {
+      pendingRoom.current = tab;
+      setSandboxTab(tab);
+      return;
+    }
     if (tab === "edit") {
       if (skill === "disco") leaveDiscoSkill();
       if (skill === "boxing") leaveBoxingSkill();
@@ -2990,7 +3083,9 @@ export default function App() {
           setSandboxTab("train");
           return;
         }
-        returnToEdit();
+        simulation.clearScene();
+        setMode("sim");
+        setSandboxTab("train");
         return;
       }
       startSim();
@@ -3035,6 +3130,11 @@ export default function App() {
     }
     setSandboxTab(tab);
   };
+
+  useEffect(() => {
+    const target = pendingRoom.current;
+    if (ready && target) onSandboxTabChange(target);
+  }, [ready]);
 
   const onTutorialJump = (jump: TutorialJump) => {
     setTutorialResume({ chapterId: jump.chapterId, view: jump.view });
@@ -3096,33 +3196,61 @@ export default function App() {
       boxingMeta?: import("./library/savedModels").BoxingModelMeta;
       joustingMeta?: import("./library/savedModels").JoustingModelMeta;
       phaseClockHz?: number;
+      controllerManifest?: import("./brain/controllerManifest").ControllerManifest;
+      environment?: EnvironmentDesign;
+      replayVersions?: import("./library/replayMetadata").ReplayVersionSnapshot;
+      trainingSource?: TrainingBodySource;
+      evaluation?: EvaluationSettings;
     },
-    opts: { persistToLibrary: boolean },
+    opts: { persistToLibrary: boolean; existingLibraryName?: string },
   ) => {
     if (m.task === "boxing" && (!m.boxingMeta || !isFeatureEnabled("boxingMode"))) {
       denyLoad("Imported Boxing model is incompatible or Boxing is disabled.");
-      return;
+      return false;
     }
     if (m.task === "jousting" && (!m.joustingMeta || !isFeatureEnabled("joustingMode"))) {
       denyLoad("Imported Jousting model is incompatible or Jousting is disabled.");
-      return;
+      return false;
     }
-    loadPreset(m.design, "custom");
+    if (!controllerFitsBody(m.task, m.design, m.shape) || m.weights.length !== m.shape.weightCount || !m.weights.every(Number.isFinite)) {
+      denyLoad("The recorded controller does not fit its saved body or sensor layout.");
+      return false;
+    }
+    if (simulation.isEvolving) simulation.abortLiveEvolve();
+    if (skill === "disco" && m.task !== "dance") leaveDiscoSkill(false);
+    const body = ensureAppearance(cloneDesign(m.design));
+    commitDesign(body);
+    markDesignBaseline(body);
+    setSaveName(body.name || "Custom");
+    setSelectedCreatureKey("custom");
+    if (m.environment) {
+      const replayEnvironment = cloneEnvironment(m.environment);
+      commitEnv(replayEnvironment, {packageId: null});
+      simulation.setEnvironment(replayEnvironment);
+    }
     setGoalId(m.task as GoalId);
     saveActiveGoalId(m.task as GoalId);
     simulation.setTask(m.task);
-    setBestGenome({
+    const evaluation = m.evaluation ?? defaultEvaluation(m.phaseClockHz);
+    const replay = { shape: m.shape, weights: m.weights, design: body, task: m.task, trainingSource: m.trainingSource,
+      environment: cloneEnvironment(m.environment ?? envDesignRef.current), evaluation };
+    const elite = {
       shape: m.shape,
-      genome: { weights: m.weights, fitness: m.fitness },
-    });
-    applySavedPhaseClock(m.phaseClockHz);
+      genome: { weights: m.weights, fitness: m.fitness, replay },
+      ...(m.controllerManifest ? { controllerManifest: m.controllerManifest } : {}),
+    };
+    setBestGenome(elite);
+    bestGenomeRef.current = elite;
+    restoreEvaluation(evaluation, m.task, m.shape);
+    let binding = opts.existingLibraryName ?? null;
     if (opts.persistToLibrary && isFeatureEnabled("savedModels")) {
-      persistLibraryModel({
+      const saved = persistLibraryModel({
         name: m.name,
         task: m.task,
         shape: m.shape,
-        genome: { weights: m.weights, fitness: m.fitness },
+        genome: elite.genome,
         design: m.design,
+        ...(m.environment ? { environment: m.environment } : {}),
         ...(m.danceMeta ? { danceMeta: m.danceMeta } : {}),
         ...(m.boxingMeta ? { boxingMeta: m.boxingMeta } : {}),
         ...(m.joustingMeta ? { joustingMeta: m.joustingMeta } : {}),
@@ -3130,44 +3258,132 @@ export default function App() {
           ? { phaseClockHz: m.phaseClockHz }
           : {}),
       });
+      if (saved) binding = m.name;
     }
-    setSavedBrainLabel(m.name);
+    setSavedBrainLabel(binding ?? m.name);
     if (m.task === "boxing") {
       if (skill === "disco") leaveDiscoSkill(false);
       setSkill("boxing");
       saveActiveSkill("boxing");
+      if (m.boxingMeta) setBoxingDivisionId(m.boxingMeta.divisionId);
       applyBoxingEnvironment();
       if (sandboxTabRef.current !== "h2h") {
         simulation.loadDesign(m.design);
         simulation.setTask("boxing");
         setMode("sim");
       }
-      return;
+      return true;
     }
     if (m.task === "jousting") {
       if (skill === "disco") leaveDiscoSkill(false);
       setSkill("jousting");
       saveActiveSkill("jousting");
+      if (m.joustingMeta?.divisionId) setJoustingDivisionId(m.joustingMeta.divisionId);
       applyJoustingEnvironment();
       if (sandboxTabRef.current !== "h2h") {
         simulation.loadDesign(m.design);
         simulation.setTask("jousting");
         setMode("sim");
       }
-      return;
+      return true;
     }
-    if (mode === "sim" && !simulation.isEvolving && sandboxTabRef.current !== "h2h") {
+    const allowedSkills = getGoal(m.task as GoalId).skills;
+    if (!allowedSkills.includes(skill)) {
+      setSkill(allowedSkills[0]!);
+      saveActiveSkill(allowedSkills[0]!);
+    }
+    if (simulation.world && sandboxTabRef.current !== "h2h") {
       try {
-        const body = ensureAppearance(cloneDesign(m.design));
         simulation.loadDesign(body);
         setManualDrives(simulation.manualDrives.slice());
         simulation.setBrain(m.shape, m.weights);
+        setMode("sim");
         setDriveMode("brain");
         simulation.driveMode = "brain";
       } catch (err) {
         setFlashNotice(err instanceof Error ? err.message : String(err));
       }
     }
+    return true;
+  };
+
+  const openPipit = (signal: AbortSignal) => {
+    void loadPipit(signal).then(model => {
+      if (signal.aborted) return;
+      if (!applyImportedModel(model, { persistToLibrary: false })) return;
+      const url = new URL(location.href);
+      if (url.searchParams.get("workshop") === "pipit") {
+        url.searchParams.delete("workshop");
+        history.replaceState(null, "", url);
+      }
+      setRaycastObservationsOn(false);
+      setGaKnobs(prev => ({ ...prev, startFrom: "best_of_run", episodeSeconds: 20 }));
+      simulation.loadDesign(model.design);
+      simulation.setBrain(model.shape, model.weights);
+      setManualDrives(simulation.manualDrives.slice());
+      setDriveMode("idle");
+      setMode("sim");
+      setSandboxTab("train");
+      setEvolveProgress({ ...idleProgress(), bestFitness: model.fitness, status: "Pipit ready — Play best or keep training" });
+    }).catch(err => { if (!signal.aborted) setFlashNotice(String(err)); });
+  };
+  // The replay and first-use actions load the same experiment into the workspace.
+  useEffect(() => {
+    if (!ready || new URLSearchParams(location.search).get("workshop") !== "pipit") return;
+    const abort = new AbortController();
+    openPipit(abort.signal);
+    return () => abort.abort();
+    // Run the initial import once when physics is ready.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, simulation]);
+
+  const importTrainingFile = (kind: "recipe" | "experiment", raw: string) => {
+    const imported = kind === "experiment" ? importExperimentPack(raw) : null;
+    const recipe = imported ? null : parseRecipeJson(raw);
+    const knobs = { ...(imported?.pack.knobs ?? recipe!.knobs) };
+    let warning = imported?.warning ?? "";
+    if (knobs.startFrom === "saved" && !savedModels.some(model => model.id === knobs.savedModelId)) {
+      knobs.startFrom = imported?.model || bestGenome ? "best_of_run" : "fresh";
+      knobs.savedModelId = null;
+      warning += " The linked brain was unavailable here. The starting setting has been updated.";
+    }
+    if (recipe) {
+      setGaKnobs(knobs);
+      try {
+        saveNamedRecipe({ ...recipe, knobs });
+        setNamedRecipes(loadNamedRecipes());
+      } catch (error) {
+        warning += ` Settings applied for this session. ${error instanceof Error ? error.message : String(error)}`;
+      }
+      setFlashNotice(`Imported recipe “${recipe.name}”. ${warning}`.trim());
+      return;
+    }
+    if (!imported) return;
+    const { pack, model } = imported;
+    const world = pack.environment ?? flatGroundEnv();
+    if (model) {
+      if (!applyImportedModel({ ...model, environment: world }, { persistToLibrary: false })) return;
+    } else {
+      const body = ensureAppearance(cloneDesign(pack.design));
+      commitDesign(body);
+      setSaveName(body.name);
+      setSelectedCreatureKey("custom");
+      setBestGenome(null);
+      setSavedBrainLabel(null);
+      simulation.clearBrain();
+      commitEnv(world, { packageId: null });
+      simulation.setTask(pack.task);
+      if (body.joints.length) simulation.loadDesign(body);
+      setMode(body.joints.length ? "sim" : "edit");
+    }
+    const nextSkill = getGoal(pack.task).skills[0] ?? "free";
+    setSkill(nextSkill);
+    saveActiveSkill(nextSkill);
+    setGoalId(pack.task);
+    saveActiveGoalId(pack.task);
+    setGaKnobs(knobs);
+    setSandboxTab(pack.design.joints.length ? "train" : "edit");
+    setFlashNotice(`Opened experiment “${pack.name}”. ${warning}`.trim());
   };
 
   const shareCurrentElite = () => {
@@ -3180,6 +3396,8 @@ export default function App() {
     setShareDialogError(null);
     setShareDialogUrl("");
     setShareDialogListed(false);
+    setListingPending(false);
+    publicationRef.current = null;
     setShareDialogPhase("confirm");
     setShareDialogOpen(true);
   };
@@ -3187,82 +3405,32 @@ export default function App() {
   const confirmShareElite = async (opts: { listPublic: boolean }) => {
     if (!isFeatureEnabled("creatureSharing")) return;
     if (shareBusyRef.current) return;
-    if (!bestGenome) {
-      setShareDialogPhase("error");
-      setShareDialogError("Train or load a brain before sharing.");
-      return;
+    if (!publicationRef.current) {
+      const payload = winnerPayload(bestGenomeRef.current);
+      if (!payload) { setShareDialogPhase("error"); setShareDialogError("The controller does not fit its saved body."); return; }
+      const unnamedShare = unnamedBodyReason(payload.design.name);
+      if (unnamedShare) { setShareDialogPhase("error"); setShareDialogError(unnamedShare); return; }
+      const bytes = crypto.getRandomValues(new Uint8Array(16));
+      publicationRef.current = {
+        json: exportModelJson(payload), key: Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join(""),
+        listPublic: isFeatureEnabled("publicCreationsLibrary") && opts.listPublic,
+      };
     }
-    const adapted = adaptEliteToDesign(bestGenome, design, {
-      task: activeTask,
-      raycast:
-        isFeatureEnabled("raycastObservations") && raycastObservationsOn,
-    });
-    if (!adapted) {
-      setShareDialogPhase("error");
-      setShareDialogError(
-        "Brain layout mismatch — cannot share this elite for the current body.",
-      );
-      return;
-    }
-    if (adapted !== bestGenome) setBestGenome(adapted);
-    const unnamedShare = unnamedBodyReason(design.name);
-    if (unnamedShare) {
-      setShareDialogPhase("error");
-      setShareDialogError(unnamedShare);
-      return;
-    }
-    const name = displayNameForTrained(
-      design.name,
-      activeTask,
-      gaKnobs.phaseClockHz,
-    );
-    const boxingMeta =
-      activeTask === "boxing"
-        ? ({
-            divisionId: boxingDivisionId,
-            ruleVersion: 1,
-            obsPackVersion: BOXING_OBS_PACK_VERSION,
-            brainHz: 30,
-          } as const)
-        : undefined;
-    const joustingMeta =
-      activeTask === "jousting"
-        ? ({
-            ruleVersion: 1,
-            obsPackVersion: JOUST_OBS_PACK_VERSION,
-            brainHz: 30,
-            divisionId: joustingDivisionId,
-          } as const)
-        : undefined;
-    const json = exportModelJson({
-      name,
-      task: activeTask,
-      shape: adapted.shape,
-      weights: adapted.genome.weights,
-      fitness: adapted.genome.fitness,
-      design,
-      ...(boxingMeta ? { boxingMeta } : {}),
-      ...(joustingMeta ? { joustingMeta } : {}),
-      phaseClockHz: gaKnobs.phaseClockHz,
-    });
+    const publication = publicationRef.current;
     shareBusyRef.current = true;
     setShareBusy(true);
     setShareDialogPhase("busy");
     setShareDialogError(null);
-    setShareDialogUrl("");
-    setShareDialogListed(false);
     try {
-      const result = await createShare(json, {
-        listPublic:
-          isFeatureEnabled("publicCreationsLibrary") && opts.listPublic,
-      });
+      const result = await createShare(publication.json, { listPublic: publication.listPublic, publicationKey: publication.key });
       if (!result.ok) {
-        setShareDialogPhase("error");
+        setShareDialogPhase(shareDialogUrl ? "done" : "error");
         setShareDialogError(result.error);
         return;
       }
       setShareDialogUrl(result.url);
       setShareDialogListed(result.listed);
+      setListingPending(result.listingPending);
       setShareDialogPhase("done");
     } finally {
       shareBusyRef.current = false;
@@ -3339,34 +3507,26 @@ export default function App() {
       denyLoad("That brain is not for this body.");
       return;
     }
-    const seed = modelToSeed(model);
-    const expected = shapeForDesign(body, {
-      raycast:
-        isFeatureEnabled("raycastObservations") && raycastObservationsOn,
-    });
-    if (!shapesCompatible(model.shape, expected)) {
-      denyLoad(
-        "Saved brain does not fit that body — use Fit from the Train dock, or pick a matching trained creature.",
-      );
-      return;
-    }
+    const registered = importModelJson(JSON.stringify({
+      ...model, kind: "freshstart-model", version: model.controllerManifest ? 2 : 1, design: body,
+    }));
+    if (!registered.ok) { denyLoad(registered.error); return; }
+    const seed = registered.value;
+    if (!controllerFitsBody(model.task, body, seed.shape)) { denyLoad("The recorded brain does not fit this body."); return; }
+    const evaluation = model.evaluation ?? registered.value.evaluation ?? defaultEvaluation(model.phaseClockHz);
+    const replay = { shape: seed.shape, weights: seed.weights, task: model.task, evaluation, trainingSource: model.trainingSource,
+      design: body, environment: cloneEnvironment(envDesignRef.current) };
     if (simulation.isEvolving) simulation.abortLiveEvolve();
     setGoalId(model.task as GoalId);
     saveActiveGoalId(model.task as GoalId);
-    setBestGenome({
-      shape: seed.shape,
-      genome: {
-        weights: seed.weights,
-        fitness: model.fitness,
-        morph: seed.morph,
-      },
-    });
+    restoreEvaluation(evaluation, model.task, seed.shape);
+    const elite = { shape: seed.shape, genome: { weights: seed.weights, fitness: model.fitness, replay },
+      controllerManifest: registered.value.controllerManifest };
+    setBestGenome(elite);
+    bestGenomeRef.current = elite;
     setSavedBrainLabel(model.name);
-    applySavedPhaseClock(model.phaseClockHz);
     if (simulation.world) {
-      if (!simulation.creature && body.joints.length > 0) {
-        simulation.loadDesign(body);
-      }
+      simulation.loadDesign(body);
       simulation.setTask(model.task);
       simulation.setBrain(seed.shape, seed.weights);
       setDriveMode("brain");
@@ -3422,13 +3582,8 @@ export default function App() {
       return next;
     });
   };
-  const resolveEvolveSeed = (seedFrom?: {
-    shape: NetworkShape;
-    weights: Float32Array;
-    morph?: Genome["morph"];
-  }):
-    | { shape: NetworkShape; weights: Float32Array; morph?: Genome["morph"] }
-    | undefined => {
+  type LocoSeed = NonNullable<import("./sim/simulation").LiveEvolveOptions["seedGenome"]>;
+  const resolveEvolveSeed = (seedFrom?: LocoSeed): LocoSeed | undefined => {
     if (seedFrom) return seedFrom;
     if (!isFeatureEnabled("trainStartFrom")) return undefined;
     const shapeOpts = {
@@ -3439,41 +3594,16 @@ export default function App() {
     if (gaKnobs.startFrom === "saved" && gaKnobs.savedModelId) {
       const model = savedModels.find((m) => m.id === gaKnobs.savedModelId);
       if (!model || model.task === "dance") return undefined;
-      const expected =
-        activeTask === "boxing"
-          ? shapeForBoxingDesign(design)
-          : activeTask === "jousting"
-            ? shapeForJoustingDesign(design)
-            : shapeForDesign(design, shapeOpts);
-      if (shapesCompatible(model.shape, expected)) {
-        return modelToSeed(model);
+      const sourceDesign = resolveDesignForModel(model, designCandidatePool(packages, BUNDLED_MODELS, design));
+      if (!model.controllerManifest && !sourceDesign) {
+        setFlashNotice("The original actuator binding is missing. Load its trained creature first.");
+        return undefined;
       }
-      if (isFeatureEnabled("crossSkillTransfer")) {
-        const seed = modelToSeed(model);
-        const adapted = adaptEliteToDesign(
-          {
-            shape: seed.shape,
-            genome: {
-              weights: seed.weights,
-              fitness: model.fitness,
-              morph: seed.morph,
-            },
-          },
-          design,
-          {
-            task: activeTask,
-            sourceTask: model.task,
-            raycast: shapeOpts.raycast,
-          },
-        );
-        if (adapted) {
-          return {
-            shape: adapted.shape,
-            weights: adapted.genome.weights,
-            morph: adapted.genome.morph,
-          };
-        }
-      }
+      const seed = modelToSeed(model);
+      const adapted = adaptEliteToDesign({ shape: seed.shape, genome: {
+        weights: seed.weights, fitness: model.fitness, morph: seed.morph }, controllerManifest: seed.controllerManifest },
+        design, { ...shapeOpts, sourceTask: model.task, sourceDesign: sourceDesign ?? undefined });
+      if (adapted) return { shape: adapted.shape, weights: adapted.genome.weights, morph: adapted.genome.morph };
       setFlashNotice(
         "Saved brain shape/task mismatch — pick a matching creature and goal first.",
       );
@@ -3794,11 +3924,7 @@ export default function App() {
     ],
   );
 
-  const startEvolve = (seedFrom?: {
-    shape: NetworkShape;
-    weights: Float32Array;
-    morph?: Genome["morph"];
-  }) => {
+  const startEvolve = (seedFrom?: LocoSeed, trainingBody = design) => {
     if (activeTask === "boxing") {
       if (!isFeatureEnabled("boxingMode")) {
         setError("Boxing skill is disabled.");
@@ -3843,17 +3969,12 @@ export default function App() {
       );
       return;
     }
-    if (!designHasActuators(design, isFeatureEnabled("motorWheels"))) {
+    if (!designHasActuators(trainingBody, isFeatureEnabled("motorWheels"))) {
       setError("Add at least one muscle or wheel before evolving.");
       return;
     }
-    {
-      const deny = freeWheelDenialForGoal(design, activeTask);
-      if (deny) {
-        setFlashNotice(deny);
-        return;
-      }
-    }
+    const denial = freeWheelDenialForGoal(trainingBody, activeTask);
+    if (denial) { setFlashNotice(denial); return; }
     try {
       const resolvedSeed = resolveEvolveSeed(seedFrom);
       if (
@@ -3871,7 +3992,8 @@ export default function App() {
       const batchSize = isFeatureEnabled("trainRecipes")
         ? gaKnobs.batchSize
         : LIVE_BATCH_SIZE;
-      const trySeconds = isFeatureEnabled("trainRecipes")
+      const recorded = seedFrom?.replay;
+      const trySeconds = recorded ? recorded.evaluation.episodeSeconds : isFeatureEnabled("trainRecipes")
         ? gaKnobs.episodeSeconds
         : episodeSeconds;
       const maxGens = isFeatureEnabled("trainRecipes")
@@ -3912,8 +4034,15 @@ export default function App() {
         episodeDuration: trySeconds,
         episodeT: 0,
       });
+      if (recorded) {
+        simulation.applyEvaluation(recorded.evaluation);
+        simulation.setEnvironment(recorded.environment);
+      } else {
+        simulation.setEnvironment(envDesignRef.current);
+      }
       simulation.startLiveEvolve({
-        design: cloneDesign(design),
+        design: cloneDesign(trainingBody),
+        trainingSource: trainingBodySource(packages.find(pkg => `pkg:${pkg.id}` === selectedCreatureKey), trainingBody),
         task: activeTask,
         populationSize: popSize,
         batchSize,
@@ -3943,10 +4072,10 @@ export default function App() {
               annealMutation: isFeatureEnabled("trainSchedules")
                 ? gaKnobs.annealMutation
                 : false,
-              shortTriesFirst: isFeatureEnabled("trainSchedules")
+              shortTriesFirst: !recorded && isFeatureEnabled("trainSchedules")
                 ? gaKnobs.shortTriesFirst
                 : false,
-              stopAfterFall: !Number.isFinite(trySeconds)
+              stopAfterFall: recorded ? recorded.evaluation.stopAfterFall : !Number.isFinite(trySeconds)
                 ? true
                 : isFeatureEnabled("trainSchedules")
                   ? gaKnobs.stopAfterFall
@@ -3955,9 +4084,7 @@ export default function App() {
           : !Number.isFinite(trySeconds)
             ? { stopAfterFall: true }
             : undefined,
-        priorities: isFeatureEnabled("goalPriorities")
-          ? goalPriorities
-          : undefined,
+        priorities: recorded ? recorded.evaluation.priorities : isFeatureEnabled("goalPriorities") ? goalPriorities : null,
         onProgress: (p) => setEvolveProgress(p),
         onFinished: (genome, shape) => {
           setBestGenome({ shape, genome });
@@ -4030,7 +4157,7 @@ export default function App() {
     if (activeTask === "boxing") {
       const locoSized =
         bestGenome.shape.inputCount === OBS_COUNT ||
-        bestGenome.shape.inputCount === RAYCAST_OBS_COUNT;
+        isRaycastObservationCount(bestGenome.shape.inputCount);
       const adapted = adaptEliteToDesign(bestGenome, design, {
         task: "boxing",
         sourceTask: locoSized ? "run" : "boxing",
@@ -4053,7 +4180,7 @@ export default function App() {
     if (activeTask === "jousting") {
       const locoSized =
         bestGenome.shape.inputCount === OBS_COUNT ||
-        bestGenome.shape.inputCount === RAYCAST_OBS_COUNT;
+        isRaycastObservationCount(bestGenome.shape.inputCount);
       const adapted = adaptEliteToDesign(bestGenome, design, {
         task: "jousting",
         sourceTask: locoSized ? "run" : "jousting",
@@ -4073,23 +4200,15 @@ export default function App() {
       });
       return;
     }
-    const adapted = adaptEliteToDesign(bestGenome, design, {
-      task: activeTask,
-      raycast:
-        isFeatureEnabled("raycastObservations") && raycastObservationsOn,
-    });
-    if (!adapted) {
-      setError(
-        "Brain layout mismatch — the creature changed too much to continue.",
-      );
-      return;
-    }
-    if (adapted !== bestGenome) setBestGenome(adapted);
-    startEvolve({
-      shape: adapted.shape,
-      weights: adapted.genome.weights,
-      morph: adapted.genome.morph,
-    });
+    const payload = winnerPayload(bestGenome);
+    if (!payload) { setError("The controller does not fit its recorded body."); return; }
+    const replay = bestGenome.genome.replay ?? { ...payload, evaluation: payload.evaluation! };
+    const nativeGenes = morphEvolveOn && (!bestGenome.genome.topology || structuralMorphOn) &&
+      (bestGenome.genome.morph || bestGenome.genome.topology);
+    startEvolve(nativeGenes ? {
+      shape: bestGenome.shape, weights: bestGenome.genome.weights, morph: bestGenome.genome.morph,
+      topology: bestGenome.genome.topology, replay,
+    } : { shape: replay.shape, weights: replay.weights, replay }, nativeGenes ? design : replay.design);
   };
   const continueFromModel = (model: SavedModel) => {
     if (model.task === "dance") {
@@ -4108,104 +4227,13 @@ export default function App() {
       denyLoad("Could not find the body bound to that trained creature.");
       return;
     }
-    const seed = modelToSeed(model);
-    if (model.task === "boxing") {
-      if (
-        !model.boxingMeta ||
-        model.boxingMeta.ruleVersion !== 1 ||
-        model.boxingMeta.obsPackVersion !== BOXING_OBS_PACK_VERSION ||
-        model.boxingMeta.brainHz !== 30
-      ) {
-        denyLoad("Saved Boxing model uses incompatible division or brain metadata.");
-        return;
-      }
-      if (!shapesCompatible(seed.shape, shapeForBoxingDesign(body))) {
-        denyLoad("Saved Boxing model shape does not match its fighter body.");
-        return;
-      }
-      if (skill === "disco") leaveDiscoSkill(false);
-      if (simulation.isEvolving) simulation.abortLiveEvolve();
-      simulation.abortBoxingMatch();
-      loadPreset(body, "custom");
-      setSkill("boxing");
-      saveActiveSkill("boxing");
-      setGoalId("boxing");
-      saveActiveGoalId("boxing");
-      setBoxingDivisionId(model.boxingMeta.divisionId);
-      setBestGenome({
-        shape: seed.shape,
-        genome: { weights: seed.weights, fitness: model.fitness },
-      });
-      setSavedBrainLabel(model.name);
-      applySavedPhaseClock(model.phaseClockHz);
-      simulation.loadDesign(body);
-      simulation.setTask("boxing");
-      simulation.setBrain(seed.shape, seed.weights);
-      setMode("sim");
-      return;
-    }
-    if (model.task === "jousting") {
-      if (
-        !model.joustingMeta ||
-        model.joustingMeta.ruleVersion !== 1 ||
-        model.joustingMeta.obsPackVersion !== JOUST_OBS_PACK_VERSION ||
-        model.joustingMeta.brainHz !== 30
-      ) {
-        denyLoad("Saved Jousting model uses incompatible brain metadata.");
-        return;
-      }
-      if (!shapesCompatible(seed.shape, shapeForJoustingDesign(body))) {
-        denyLoad("Saved Jousting model shape does not match its body.");
-        return;
-      }
-      if (skill === "disco") leaveDiscoSkill(false);
-      if (simulation.isEvolving) simulation.abortLiveEvolve();
-      simulation.abortJoustMatch();
-      loadPreset(body, "custom");
-      setSkill("jousting");
-      saveActiveSkill("jousting");
-      setGoalId("jousting");
-      saveActiveGoalId("jousting");
-      if (model.joustingMeta.divisionId) {
-        setJoustingDivisionId(model.joustingMeta.divisionId);
-      }
-      setBestGenome({
-        shape: seed.shape,
-        genome: { weights: seed.weights, fitness: model.fitness },
-      });
-      setSavedBrainLabel(model.name);
-      applySavedPhaseClock(model.phaseClockHz);
-      simulation.loadDesign(body);
-      simulation.setTask("jousting");
-      simulation.setBrain(seed.shape, seed.weights);
-      setMode("sim");
-      return;
-    }
-    const expected = shapeForDesign(body, {
-      raycast:
-        isFeatureEnabled("raycastObservations") && raycastObservationsOn,
-    });
-    if (!shapesCompatible(model.shape, expected)) {
-      denyLoad(
-        "Saved brain does not fit that body — use Fit from the Train dock, or pick a matching trained creature.",
-      );
-      return;
-    }
-    if (skill === "disco") leaveDiscoSkill(false);
-    if (simulation.isEvolving) simulation.abortLiveEvolve();
-    loadPreset(body, "custom");
-    setGoalId(model.task as GoalId);
-    saveActiveGoalId(model.task as GoalId);
-    setBestGenome({
-      shape: seed.shape,
-      genome: { weights: seed.weights, fitness: model.fitness, morph: seed.morph },
-    });
-    setSavedBrainLabel(model.name);
-    applySavedPhaseClock(model.phaseClockHz);
-    simulation.loadDesign(body);
-    simulation.setTask(model.task);
-    simulation.setBrain(seed.shape, seed.weights);
-    setMode("sim");
+    const recorded = importModelJson(JSON.stringify({
+      ...model, kind: "freshstart-model",
+      version: model.environment && model.replayVersions && model.controllerManifest ? 3 : model.controllerManifest ? 2 : 1,
+      design: model.morph && (model.replayVersions?.physics ?? 1) === 1 ? applyMorphToDesign(body, model.morph) : body,
+    }));
+    if (!recorded.ok) { denyLoad(recorded.error); return false; }
+    return applyImportedModel(recorded.value, { persistToLibrary: false, existingLibraryName: model.name });
   };
   const stopH2h = useCallback(() => {
     simulation.abortHeadToHead();
@@ -4521,9 +4549,8 @@ export default function App() {
       simulation.abortJoustMatch();
       simulation.abortBoxingMatch();
       const task = getGoal(combatRaceGoalId).task;
-      if (combatUseCurrentEnv) {
-        simulation.setEnvironment(envDesignRef.current);
-      }
+      simulation.setEnvironment(combatUseCurrentEnv ? envDesignRef.current : flatGroundEnv());
+      raceOnDefaultCourse.current = !combatUseCurrentEnv;
       simulation.setTask(task);
       setGoalId(combatRaceGoalId);
       saveActiveGoalId(combatRaceGoalId);
@@ -4584,81 +4611,48 @@ export default function App() {
     enterCombatArena(mode, { kind: "workspace" });
   };
 
+  const winnerPayload = (elite: EliteBundle | null): Parameters<typeof exportModelJson>[0] | null => {
+    if (!elite) return null;
+    const replay = elite.genome.replay;
+    const task = replay?.task ?? activeTask;
+    const body = replay?.design ?? applyMorphToDesign(elite.genome.topology ?? design, elite.genome.morph);
+    const shape = replay?.shape ?? elite.shape;
+    if (task !== activeTask || !controllerFitsBody(task, body, shape)) return null;
+    const evaluation = replay?.evaluation ?? simulation.evaluationSettings(
+      Number.isFinite(episodeSeconds) ? episodeSeconds : EPISODE_SECONDS, goalPriorities, gaKnobs.stopAfterFall);
+    const phaseClockHz = evaluation.phaseClockHz;
+    return {
+      name: displayNameForTrained(body.name, task, phaseClockHz), task, design: body, shape,
+      trainingSource: replay?.trainingSource,
+      weights: replay?.weights ?? elite.genome.weights, fitness: elite.genome.fitness,
+      environment: replay?.environment ?? envDesignRef.current, evaluation, phaseClockHz,
+      ...(task === "boxing" ? { boxingMeta: { divisionId: boxingDivisionId,
+        ruleVersion: 1, obsPackVersion: BOXING_OBS_PACK_VERSION, brainHz: 30 } } : {}),
+      ...(task === "jousting" ? { joustingMeta: { divisionId: joustingDivisionId,
+        ruleVersion: 1, obsPackVersion: JOUST_OBS_PACK_VERSION, brainHz: 30 } } : {}),
+      ...(task === "dance" ? { danceMeta: { obsPackVersion: DANCE_OBS_PACK_VERSION,
+        stage: danceStage, playlistFingerprint: playlistFingerprint(discoPlaylist) } } : {}),
+    };
+  };
+  const currentTrainedFile = (): string | null => {
+    const winner = winnerPayload(bestGenomeRef.current);
+    return winner ? exportModelJson(winner) : null;
+  };
   const persistTrained = (opts: { download: boolean; kind: "brain" | "trained" }) => {
-    if (!bestGenome) {
-      setError("No elite genome to save.");
-      return;
-    }
-    const unnamed = unnamedBodyReason(design.name);
-    if (unnamed) {
-      setFlashNotice(unnamed);
-      return;
-    }
-    const adapted = adaptEliteToDesign(bestGenome, design, {
-      task: activeTask,
-      raycast:
-        isFeatureEnabled("raycastObservations") && raycastObservationsOn,
-    });
-    if (!adapted) {
-      setError("Brain layout mismatch — cannot save this elite for the current body.");
-      return;
-    }
-    if (adapted !== bestGenome) setBestGenome(adapted);
-    const name = displayNameForTrained(
-      design.name,
-      activeTask,
-      gaKnobs.phaseClockHz,
-    );
-    const boxingMeta =
-      activeTask === "boxing"
-        ? ({
-            divisionId: boxingDivisionId,
-            ruleVersion: 1,
-            obsPackVersion: BOXING_OBS_PACK_VERSION,
-            brainHz: 30,
-          } as const)
-        : undefined;
-    const joustingMeta =
-      activeTask === "jousting"
-        ? ({
-            ruleVersion: 1,
-            obsPackVersion: JOUST_OBS_PACK_VERSION,
-            brainHz: 30,
-            divisionId: joustingDivisionId,
-          } as const)
-        : undefined;
-    if (
-      !persistLibraryModel({
-        name,
-        task: activeTask,
-        shape: adapted.shape,
-        genome: adapted.genome,
-        design,
-        kind: opts.kind,
-        ...(boxingMeta ? { boxingMeta } : {}),
-        ...(joustingMeta ? { joustingMeta } : {}),
-        phaseClockHz: gaKnobs.phaseClockHz,
-      })
-    ) {
-      return;
-    }
-    setSavedBrainLabel(name);
-    markDesignBaseline(design);
+    const winner = winnerPayload(bestGenomeRef.current);
+    if (!winner) { setError("Train or load a compatible brain first."); return; }
+    const unnamed = unnamedBodyReason(winner.design.name);
+    if (unnamed) { setFlashNotice(unnamed); return; }
     if (opts.download) {
-      downloadText(
-        trainedFileName(design.name, activeTask, gaKnobs.phaseClockHz),
-        exportModelJson({
-          name,
-          task: activeTask,
-          shape: adapted.shape,
-          weights: adapted.genome.weights,
-          fitness: adapted.genome.fitness,
-          design,
-          ...(boxingMeta ? { boxingMeta } : {}),
-          ...(joustingMeta ? { joustingMeta } : {}),
-          phaseClockHz: gaKnobs.phaseClockHz,
-        }),
-      );
+      downloadText(trainedFileName(winner.design.name, winner.task, winner.phaseClockHz), exportModelJson(winner));
+      return;
+    }
+    const saved = persistLibraryModel({ ...winner, kind: opts.kind,
+      genome: { ...bestGenomeRef.current!.genome, weights: winner.weights, fitness: winner.fitness,
+        replay: bestGenomeRef.current!.genome.replay ?? { ...winner, evaluation: winner.evaluation! } } });
+    if (saved) {
+      setSavedBrainLabel(winner.name);
+      markDesignBaseline(design);
     }
   };
   const stopEvolve = () => {
@@ -4669,26 +4663,8 @@ export default function App() {
     try {
       const elite = captureLiveElite();
       if (!elite) return;
-      const adapted = adaptEliteToDesign(elite, design, {
-        task: activeTask,
-        sourceTask:
-          activeTask === "boxing" || activeTask === "jousting"
-            ? elite.shape.inputCount === OBS_COUNT ||
-              elite.shape.inputCount === RAYCAST_OBS_COUNT
-              ? "run"
-              : activeTask
-            : activeTask,
-        raycast:
-          isFeatureEnabled("raycastObservations") && raycastObservationsOn,
-      });
-      if (!adapted) {
-        setError(
-          "Brain layout mismatch — the creature changed too much to play.",
-        );
-        return;
-      }
-      setBestGenome(adapted);
-      bestGenomeRef.current = adapted;
+      const winner = winnerPayload(elite);
+      if (!winner) { setError("The controller does not fit its recorded body."); return; }
       // Combat brains need an opponent — solo Play was filling loco obs only.
       if (activeTask === "boxing" && isFeatureEnabled("boxingMode")) {
         startBoxingMatch({
@@ -4706,17 +4682,14 @@ export default function App() {
         });
         return;
       }
-      simulation.setTask(activeTask);
-      simulation.loadDesign(design);
+      const evaluation = winner.evaluation!;
+      restoreEvaluation(evaluation, winner.task, winner.shape);
+      simulation.playRecordedEpisode({ ...winner, evaluation });
       setManualDrives(simulation.manualDrives.slice());
       setMode("sim");
-      simulation.setRaycastObservations(raycastObservationsOn);
-      simulation.setBrain(adapted.shape, adapted.genome.weights);
       setDriveMode("brain");
+      driveModeRef.current = "brain";
       simulation.driveMode = "brain";
-      if (isFeatureEnabled("secretGoals")) {
-        simulation.beginSoloEpisodeWatch(episodeSeconds);
-      }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -4787,17 +4760,27 @@ export default function App() {
     if (saved) setSelectedCreatureKey(`pkg:${saved.id}`);
     markDesignBaseline({ ...design, name });
   };
-  const saveCurrentEnv = () => {
-    const result = saveNewEnvironmentPackage(envDesign, {
-      displayName: envDesign.name,
-      source: "user",
-    });
+  const savedCourse = envPackages.find(pkg => pkg.id === sourceEnvPackageId && pkg.source !== "builtin");
+  const saveCurrentEnv = (copy = false) => {
+    let name = envDesign.name.trim() || "Untitled course";
+    if (copy) {
+      const base = name + " copy";
+      name = base;
+      for (let index = 2; envPackages.some(pkg => pkg.displayName === name); index++) name = base + " " + index;
+    }
+    const environment = { ...envDesign, name };
+    const result = savedCourse && !copy
+      ? saveEnvironmentRevision(savedCourse.id, { environment, displayName: name })
+      : saveNewEnvironmentPackage(environment, { displayName: name, source: "user" });
     if (!result.ok) {
       setError(result.error);
       return;
     }
+    if (envDesign.name !== name) commitEnv(environment);
     setActiveEnvPackageId(result.value.id);
+    setSourceEnvPackageId(result.value.id);
     refreshEnvPackages();
+    setFlashNotice(`Saved ${name} · revision ${result.value.revision}.`);
   };
   const dismissSecretReveal = () => {
     setSecretRevealQueue((q) => q.slice(1));
@@ -4848,47 +4831,35 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready]);
 
-  if (error) {
+  const activeWeightsB64 = useMemo(() => bestGenome ? encodeWeights(bestGenome.genome.replay?.weights ?? bestGenome.genome.weights) : null,
+    [bestGenome?.genome.weights, bestGenome?.genome.replay?.weights]);
+  const recordedBody = bestGenome?.genome.replay;
+  const trainingBody = useMemo(() => recordedBody ? describeTrainingBody(recordedBody.design, packages, recordedBody.trainingSource) : null,
+    [recordedBody, packages]);
+  if (bootError) {
     return (
       <div className="app error">
         {" "}
-        <h1>Solemn Sandbox</h1> <p>Failed to start: {error}</p>{" "}
-        <button type="button" onClick={() => setError(null)}>
-          {" "}
-          Dismiss{" "}
-        </button>{" "}
+        <h1>Solemn Sandbox</h1><p role="alert">Physics could not start. {bootError}</p>
+        <button type="button" onClick={() => location.reload()}>Retry</button>
       </div>
     );
   }
-  const expectedWorkspaceShape =
-    !bestGenome || !hasCreature
-      ? null
-      : activeTask === "boxing"
-        ? shapeForBoxingDesign(design)
-        : activeTask === "jousting"
-          ? shapeForJoustingDesign(design)
-          : shapeForDesign(design, {
-              raycast:
-                isFeatureEnabled("raycastObservations") && raycastObservationsOn,
-            });
-  const workspaceBound =
-    !!bestGenome &&
-    hasCreature &&
-    !!expectedWorkspaceShape &&
-    shapesCompatible(bestGenome.shape, expectedWorkspaceShape);
-  const workspaceBrain: BrainStatus =
-    !bestGenome || !hasCreature
-      ? { kind: "none" }
-      : expectedWorkspaceShape &&
-          !shapesCompatible(bestGenome.shape, expectedWorkspaceShape)
-        ? { kind: "mismatch" }
-        : savedBrainLabel
-          ? { kind: "saved", label: savedBrainLabel }
-          : {
-              kind: "session",
-              goalTitle: goalTitleForTask(activeTask),
-            };
+  const evaluatedBody = bestGenome?.genome.replay?.design ?? design;
+  const selectedSeed = gaKnobs.startFrom === "saved" && savedModels.find(model => model.id === gaKnobs.savedModelId);
+  const seedBody = selectedSeed && resolveDesignForModel(selectedSeed, designCandidatePool(packages, BUNDLED_MODELS, design));
+  const seedManifest = selectedSeed && (selectedSeed.controllerManifest ?? (seedBody && compileControllerManifest(seedBody, {
+    task: selectedSeed.task, inputCount: selectedSeed.shape.inputCount, outputCount: selectedSeed.shape.outputCount,
+    includeWheels: selectedSeed.task !== "dance" })));
+  const savedSeedPreview = selectedSeed ? seedManifest ? actuatorTransferPreview(seedManifest, compileControllerManifest(design, {
+    task: activeTask, inputCount: selectedSeed.shape.inputCount, outputCount: Math.max(1, countDesignActuatorChannels(design, activeTask !== "dance")), includeWheels: activeTask !== "dance",
+  })) : "The original actuator binding is missing." : undefined;
+  const evaluatedShape = bestGenome?.genome.replay?.shape ?? bestGenome?.shape;
+  const workspaceBound = hasCreature && !!evaluatedShape && controllerFitsBody(activeTask, evaluatedBody, evaluatedShape) && !!winnerPayload(bestGenome);
   const trainBodyFp = hasCreature ? bodyFingerprint(design) : "";
+  const savedBody = packages.find(pkg => `pkg:${pkg.id}` === selectedCreatureKey);
+  const workspaceBodyState = !hasCreature ? "empty" : savedBody ? "saved" : "draft";
+  const activeBodyLabel = hasCreature ? `${design.name || "Untitled body"} · ${workspaceBodyState}` : "No body";
   const trainBrainModels = trainBodyFp
     ? savedModels.filter((m) => {
         if (bodyFpFromModel(m) !== trainBodyFp) return false;
@@ -4897,8 +4868,12 @@ export default function App() {
       })
     : [];
   const trainSavedBrain = savedBrainLabel
-    ? trainBrainModels.find((m) => m.name === savedBrainLabel)
+    ? trainBrainModels.find((m) => m.name === savedBrainLabel && m.weightsB64 === activeWeightsB64)
     : undefined;
+  const workspaceBrain: BrainStatus = !bestGenome || !hasCreature ? {kind: "none"}
+    : !workspaceBound ? {kind: "mismatch", label: savedBrainLabel ?? goalTitleForTask(activeTask)}
+    : trainSavedBrain ? {kind: "saved", label: trainSavedBrain.name}
+    : {kind: "session", goalTitle: goalTitleForTask(activeTask), label: savedBrainLabel ?? undefined};
   const trainBrainValue = !bestGenome
     ? "__none__"
     : trainSavedBrain
@@ -4916,7 +4891,7 @@ export default function App() {
       ? [
           {
             value: "__session__",
-            label: `Session · ${goalTitleForTask(activeTask)} (unsaved)`,
+            label: `${savedBrainLabel ?? goalTitleForTask(activeTask)} · session`,
           },
         ]
       : []),
@@ -4926,19 +4901,32 @@ export default function App() {
     })),
   ];
   const trainBodyGroups = [
-    { options: [{ value: "custom", label: "Current" }] },
+    { options: [{ value: "custom", label: activeBodyLabel }] },
     ...(isFeatureEnabled("creaturePackages") && packages.length > 0
       ? [
           {
             label: "Bodies",
             options: packages.map((pkg) => ({
               value: `pkg:${pkg.id}`,
-              label: pkg.displayName,
+              label: `${pkg.displayName} · saved`,
             })),
           },
         ]
       : []),
   ];
+  const showFileRecovery = flashNotice && /quota|storage|could not be saved|cannot save/i.test(flashNotice);
+  const exportRecovery = showFileRecovery && (sandboxTab === "world"
+    ? <button type="button" onClick={() => downloadText(`${envDesign.name || "course"}.course.json`, exportEnvironmentJson(envDesign))}>Export course</button>
+    : sandboxTab === "train" && workspaceBound
+      ? <button type="button" onClick={() => persistTrained({download: true, kind: "trained"})}>Export trained</button>
+      : hasCreature && <button type="button" onClick={() => downloadText(bodyFileName(design.name), exportCreatureJson(design))}>Export body</button>);
+  const fileRecovery = flashNotice && <>
+    {exportRecovery}
+    {sandboxTab !== "creatures" && flashNotice.includes("Open Library") && <button type="button" onClick={() => {
+      onSandboxTabChange("creatures");
+      setFlashNotice(null);
+    }}>Open Library recovery</button>}
+  </>;
   return (
     <HoverHelpProvider enabled={hoverHelpEnabled}>
     <div className={immersive ? "app app-immersive" : "app"}>
@@ -4955,7 +4943,7 @@ export default function App() {
       {(() => {
         const trophyRoom =
           isFeatureEnabled("discoveryUi") ? (
-            <TrophyCabinet discoveries={discoveries} />
+            <TrophyCabinet discoveries={discoveries} pendingCount={pendingTrophies} onRetry={refreshTrophies} />
           ) : (
             <div className="trophy-room">
               <p className="hint muted">Discovery UI is disabled.</p>
@@ -4975,6 +4963,12 @@ export default function App() {
             onLibraryToggle={() => setWorldLibOpen((v) => !v)}
             onCommitEnv={commitEnv}
             onClearSelection={() => setEnvSelection([])}
+            spawnOffscreen={spawnOffscreen}
+            onFrameSpawn={() => {
+              setEnvSelection([{ kind: "spawn" }]);
+              setCourseFrameTarget("spawn");
+              setCourseFrameRequest(n => n + 1);
+            }}
             onRefreshPackages={refreshEnvPackages}
           />
         );
@@ -5109,6 +5103,9 @@ export default function App() {
             gaKnobs={gaKnobs}
             setGaKnobs={setGaKnobs}
             namedRecipes={namedRecipes}
+            currentTrainedFile={currentTrainedFile}
+            onImportTraining={importTrainingFile}
+            onFileError={setFlashNotice}
             setNamedRecipes={setNamedRecipes}
             bestGenome={bestGenome}
             envDesign={envDesign}
@@ -5216,6 +5213,11 @@ export default function App() {
             startEvolve={startEvolve}
             stopEvolve={stopEvolve}
             playBest={playBest}
+            savedSeedPreview={savedSeedPreview}
+            compareWinner={obsPackFamily(activeTask) === "loco" ? () => {
+              const payload = winnerPayload(bestGenomeRef.current);
+              if (payload?.evaluation) setComparisonPolicy({ ...payload, evaluation: payload.evaluation });
+            } : undefined}
             continueFromBest={continueFromBest}
             onFocusPrev={() => simulation.focusPrevCreature()}
             onFocusNext={() => simulation.focusNextCreature()}
@@ -5244,7 +5246,7 @@ export default function App() {
         const discoDock = isFeatureEnabled("discoMode") ? (
           <DiscoDock
             trackName={discoTrack}
-            hasTrack={discoPlayer.hasTrack()}
+            hasTrack={discoPlayer.hasTrack() && !discoPlayer.isLoading()}
             playing={discoPlaying}
             dancing={driveMode === "disco"}
             trackTime={discoTrackTime}
@@ -5262,25 +5264,23 @@ export default function App() {
             selection={selection}
             disabled={evolveProgress.running || h2hRunning || discoLearning}
             collapsed={dockCollapsed}
-            onPlay={() => {
-              discoPlayer.play();
-              setDiscoPlaying(true);
+            onPlay={async () => {
+              if (!await playDiscoTrack()) return;
               if (discoFreestyle) return;
               if (driveMode !== "disco") beginDiscoDrive();
             }}
             onPause={() => {
+              stopTrackRecordings();
               discoPlayer.pause();
               setDiscoPlaying(false);
               setDiscoTrackTime(discoPlayer.currentTime());
             }}
-            onStartDancing={() => {
+            onStartDancing={async () => {
               if (discoFreestyle) {
                 setDiscoFreestyle(false);
                 simulation.clearBrain();
               }
-              discoPlayer.play();
-              setDiscoPlaying(true);
-              beginDiscoDrive();
+              if (await playDiscoTrack()) beginDiscoDrive();
             }}
             onResetPose={resetDiscoPose}
             onSeek={(seconds) => {
@@ -5314,6 +5314,12 @@ export default function App() {
             onGreenscreenChange={setDiscoGreenscreen}
             savedSetups={discoSetups}
             onSaveSetup={saveCurrentDiscoSetup}
+            onFileError={setFlashNotice}
+            onImportSetup={raw => {
+              const setup = parseDiscoSetupJson(raw);
+              applyDiscoSetup(setup);
+              setFlashNotice(`Opened Disco setup “${setup.name}”.`);
+            }}
             onLoadSetup={loadDiscoSetupById}
             onDeleteSetup={deleteDiscoSetupById}
             learn={{
@@ -5332,14 +5338,7 @@ export default function App() {
               onToggleFreestyle: toggleDiscoFreestyle,
               onSaveDance: saveDanceModel,
               onClearRecord: clearDiscoRecord,
-              onLoadFile: async (file) => {
-                await discoPlayer.loadFile(file);
-                setDiscoTrack(file.name);
-                setDiscoPlaying(false);
-                setDiscoTrackTime(0);
-                const d = discoPlayer.duration();
-                setDiscoTrackDuration(Number.isFinite(d) ? d : 0);
-              },
+              onLoadFile: file => loadDiscoFile(file),
             }}
             curriculum={
               isFeatureEnabled("discoDanceCurriculum")
@@ -5378,6 +5377,7 @@ export default function App() {
 
         const worldDock = (
           <WorldDock
+            onFrame={() => { setCourseFrameTarget("course"); setCourseFrameRequest(n => n + 1); }}
             tool={envTool}
             onToolChange={setEnvTool}
             snapEnabled={envSnapEnabled}
@@ -5528,9 +5528,10 @@ export default function App() {
                   </select>
                 </label>
                 <div className="button-row wrap">
-                  <button type="button" onClick={saveCurrentEnv}>
+                  <button type="button" onClick={() => saveCurrentEnv()}>
                     Save course
                   </button>
+                  {savedCourse && <button type="button" onClick={() => saveCurrentEnv(true)}>Save a copy</button>}
                   {isFeatureEnabled("jsonImportExport") && (
                     <>
                       <button
@@ -5571,7 +5572,7 @@ export default function App() {
               onChange={(e) => loadCreatureByKey(e.target.value)}
               aria-label="Load body"
             >
-              <option value="custom">Current</option>
+              <option value="custom">{activeBodyLabel}</option>
               {isFeatureEnabled("creaturePackages") && packages.length > 0 && (
                 <optgroup label="Bodies">
                   {packages.map((pkg) => (
@@ -5587,6 +5588,8 @@ export default function App() {
 
         const creatureDock = (
           <CreatureDock
+            onUndo={undo}
+            undoDisabled={undoCount === 0 || editPhysics}
             tool={tool}
             onToolChange={(t) => {
               setTool(t);
@@ -5647,6 +5650,9 @@ export default function App() {
             />
           ) : mode === "world" ? (
             <EnvEditorCanvas
+              frameRequest={courseFrameRequest}
+              frameTarget={courseFrameTarget}
+              onSpawnOffscreen={setSpawnOffscreen}
               environment={envDesign}
               onChange={(env) => commitEnv(env)}
               tool={envTool}
@@ -5740,6 +5746,9 @@ export default function App() {
               }
             }}
             onContinueModel={(m) => {
+              const loaded = continueFromModel(m);
+              if (!loaded) return;
+              setSandboxTab("train");
               if (
                 isFeatureEnabled("trainStartFrom") &&
                 m.task !== "dance"
@@ -5751,7 +5760,6 @@ export default function App() {
                   recipeId: "fine_tune",
                 }));
               }
-              continueFromModel(m);
             }}
             onRenameModel={(id, name) => {
               const clash = savedModels.find(
@@ -5764,19 +5772,20 @@ export default function App() {
                   `A trained creature named "${clash.name}" already exists. Replace it with this one?`,
                 );
                 if (!ok) return;
-                deleteSavedModel(clash.id);
               }
               const prev = savedModels.find((m) => m.id === id);
-              const updated = renameSavedModel(id, name);
-              if (!updated) return;
-              refreshModels();
-              if (prev && savedBrainLabel === prev.name) {
-                setSavedBrainLabel(updated.name);
+              try {
+                const updated = renameSavedModel(id, name, clash?.id);
+                if (!updated) return;
+                refreshModels();
+                if (prev && savedBrainLabel === prev.name) setSavedBrainLabel(updated.name);
+              } catch (error) {
+                setFlashNotice(error instanceof Error ? error.message : String(error));
               }
             }}
             onDeleteModel={(id) => {
-              deleteSavedModel(id);
-              refreshModels();
+              try { deleteSavedModel(id); refreshModels(); }
+              catch (err) { setFlashNotice(err instanceof Error ? err.message : String(err)); }
             }}
             onLoadDanceFreestyle={loadDanceFreestyle}
             onOpenPublicShare={
@@ -5819,8 +5828,10 @@ export default function App() {
               }
             }}
             workspaceBodyName={design.name}
+            workspaceBodyState={workspaceBodyState}
             workspaceBrain={workspaceBrain}
             workspaceBound={workspaceBound}
+            trainingBody={trainingBody}
             onBackToSandbox={() =>
               onSandboxTabChange(lastSandboxModeRef.current)
             }
@@ -5828,7 +5839,7 @@ export default function App() {
         );
 
         const tutorialPanel = (
-          <TutorialPanel
+          <Suspense fallback={<p role="status">Opening tutorial…</p>}><TutorialPanel
             onJump={onTutorialJump}
             canJumpH2h={isFeatureEnabled("headToHead")}
             canJumpDiscoveries={isFeatureEnabled("discoveryUi")}
@@ -5836,9 +5847,36 @@ export default function App() {
             onHoverHelpChange={onHoverHelpChange}
             resumeChapterId={tutorialResume?.chapterId}
             resumeView={tutorialResume?.view}
-          />
+          /></Suspense>
         );
 
+        const startDrawing = (nextTool: EditTool = "joint") => {
+          onSandboxTabChange("edit");
+          setDrawingStarted(true);
+          setTool(nextTool);
+          requestAnimationFrame(() => document.querySelector<HTMLCanvasElement>("canvas.viewport-canvas")?.focus());
+        };
+        const firstUse = !hasCreature && ((sandboxTab === "edit" && !drawingStarted) ||
+          (sandboxTab === "train" && skill !== "boxing" && skill !== "jousting" && skill !== "disco"))
+          ? <section className="studio-empty" aria-label="Get started">
+              <h2>{sandboxTab === "train" ? "Choose a body to train" : "Build your first body"}</h2>
+              <p>{sandboxTab === "train" ? "Draw a body, import a saved one, or try Pipit’s trained walk." :
+                "Place joints above the ground, connect them with bones, then add a muscle."}</p>
+              <div className="button-row">
+                <button type="button" className="studio-primary" onClick={() => startDrawing()}>Draw a body</button>
+                <button type="button" disabled={!ready} onClick={() => openPipit(new AbortController().signal)}>Try Pipit</button>
+                {sandboxTab === "train" && <button type="button" onClick={() => {
+                  importIntentRef.current = "body"; fileInputRef.current?.click();
+                }}>Import body</button>}
+              </div>
+            </section>
+          : sandboxTab === "train" && hasCreature && !designHasActuators(design, isFeatureEnabled("motorWheels"))
+            && skill !== "disco" && skill !== "boxing" && skill !== "jousting"
+            ? <section className="studio-empty"><h2>Add an actuator to train</h2>
+                <p>A muscle between two bones or a motor wheel lets the brain move this body.</p>
+                <button type="button" onClick={() => startDrawing(firstActuatorTool(design))}>
+                  Continue building</button></section>
+            : null;
         const showTutorialHelp =
           !!tutorialHelpKey &&
           !showTutorialRoom &&
@@ -5942,19 +5980,7 @@ export default function App() {
             : []),
         ];
 
-        const topbar = (
-          <header className="topbar">
-            <div className="brand">
-              <h1>Solemn Sandbox</h1>
-              <p>A serious environment to carry out silly experiments.</p>
-            </div>
-            {isFeatureEnabled("sandboxMenuShell") && (
-              <SandboxTabRail
-                tabs={sandboxTabs}
-                activeTab={sandboxTab}
-                onActiveTabChange={onSandboxTabChange}
-              />
-            )}
+        const headerActions = (
             <div className="topbar-actions">
               <button
                 type="button"
@@ -5976,6 +6002,15 @@ export default function App() {
                 </button>
               )}
             </div>
+        );
+        const topbar = (
+          <header className="topbar">
+            <div className="brand"><h1>Solemn Sandbox</h1></div>
+            {isFeatureEnabled("sandboxMenuShell") && (
+              <SandboxTabRail tabs={sandboxTabs} activeTab={sandboxTab}
+                onActiveTabChange={onSandboxTabChange} menuExtras={headerActions} />
+            )}
+            {headerActions}
           </header>
         );
 
@@ -5989,6 +6024,10 @@ export default function App() {
                 onActiveTabChange={onSandboxTabChange}
                 hideTabRail
                 hideSidebar={showFullBleedRoom}
+                notice={flashNotice}
+                noticeAction={fileRecovery}
+                dismissNotice={() => setFlashNotice(null)}
+                contextSummary={[hasCreature ? design.name : "No body", getGoal(goalId).title, envDesign.name].join(" · ")}
                 contextStrip={
                   showFullBleedRoom || immersive ? null : (
                     <>
@@ -6036,8 +6075,10 @@ export default function App() {
                       />
                       <WorkspaceStatus
                         bodyName={design.name}
+                        bodyState={workspaceBodyState}
                         brain={workspaceBrain}
                         bound={workspaceBound}
+                        trainingBody={trainingBody}
                       />
                     </>
                   )
@@ -6061,6 +6102,7 @@ export default function App() {
                           : (
                           <>
                             {viewport}
+                            {firstUse}
                             {showTutorialHelp && tutorialHelpKey && (
                               <TutorialHelpPanel
                                 helpKey={tutorialHelpKey}
@@ -6099,8 +6141,6 @@ export default function App() {
                           ? "Disco"
                           : "Train"
                 }
-                dockCollapsed={dockCollapsed}
-                onDockCollapsedChange={setDockCollapsed}
               />
             </>
           );
@@ -6157,6 +6197,7 @@ export default function App() {
                         : (
                         <>
                           {viewport}
+                          {firstUse}
                           {showTutorialHelp && tutorialHelpKey && (
                             <TutorialHelpPanel
                               helpKey={tutorialHelpKey}
@@ -6233,7 +6274,7 @@ export default function App() {
                 setFlashNotice(result.error);
                 return;
               }
-              commitEnv(result.value);
+              commitEnv(result.value, {packageId: null});
             }}
           />
         </>
@@ -6245,6 +6286,7 @@ export default function App() {
           phase={shareDialogPhase}
           url={shareDialogUrl}
           listed={shareDialogListed}
+          listingPending={listingPending}
           error={shareDialogError}
           onConfirm={(opts) => void confirmShareElite(opts)}
           onClose={() => {
@@ -6256,9 +6298,17 @@ export default function App() {
         />
       )}
 
+      {evolveProgress.running && ["discoveries", "creatures", "tutorial"].includes(sandboxTab) && (
+        <div className="flash-notice" role="status">
+          <p>Training is paused while this room is open.</p>
+          <button type="button" onClick={() => onSandboxTabChange("train")}>Return to Train and resume</button>
+        </div>
+      )}
+      {comparisonPolicy && <WinnerComparison policy={comparisonPolicy} onClose={() => setComparisonPolicy(undefined)} />}
       {flashNotice && (
         <div className="flash-notice" role="status">
           <p>{flashNotice}</p>
+          {fileRecovery}
           <button type="button" onClick={() => setFlashNotice(null)}>
             Dismiss
           </button>
@@ -6268,6 +6318,7 @@ export default function App() {
       {isFeatureEnabled("secretGoals") && (
         <SecretGoalRevealOverlay
           discovery={secretRevealQueue[0] ?? null}
+          savePending={pendingTrophies > 0}
           onDismiss={dismissSecretReveal}
         />
       )}

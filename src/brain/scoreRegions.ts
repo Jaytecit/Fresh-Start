@@ -6,10 +6,13 @@
 import {
   OBSTACLE_MAX_SIZE,
   OBSTACLE_MIN_SIZE,
-} from '../physics/constants';
+} from '../physics/constants.js';
 import type { SpawnedCreature } from '../physics/spawn';
-import { isFeatureEnabled } from '../port/featureFlags';
+import { bodyTouchesWorld } from '../physics/worldSurface.js';
+import type { RAPIER } from '../physics/world';
+import { isFeatureEnabled } from '../port/featureFlags.js';
 import type { EnvironmentDesign, EnvScoreRegion, ScoreRegionKind } from '../env/types';
+import type { CourseMarkerAccum } from './courseMarkers';
 import {
   LANDING_MIN_AIR_TIME,
   SCORE_REGION_DEFAULT_H,
@@ -23,7 +26,7 @@ import {
   SCORE_REGION_DEFAULT_W,
   SCORE_REGION_MAX_RATE,
   SCORE_REGION_MIN_RATE,
-} from './constants';
+} from './constants.js';
 
 export interface ScoreRegionAccum {
   /** Accumulated penalty-zone time + one-shot hazard magnitude (≥ 0). */
@@ -34,6 +37,8 @@ export interface ScoreRegionAccum {
   landingReward: number;
   /** Hazard / reward / landing region ids already granted this episode. */
   touchedRewardIds: Set<string>;
+  /** Air time already consumed by a previous touchdown. */
+  lastSupportAirTime?: number;
 }
 
 export function emptyScoreRegionAccum(): ScoreRegionAccum {
@@ -130,6 +135,7 @@ function jointsForRegionOverlap(
 export function jointOverlapsRegion(
   creature: SpawnedCreature,
   region: EnvScoreRegion,
+  requireContactWith?: RAPIER.World,
 ): boolean {
   const r = clampScoreRegion(region);
   const hx = r.w / 2;
@@ -143,7 +149,8 @@ export function jointOverlapsRegion(
     const dy = p.y - r.y;
     const lx = dx * c + dy * s;
     const ly = -dx * s + dy * c;
-    if (Math.abs(lx) <= hx && Math.abs(ly) <= hy) {
+    if (Math.abs(lx) <= hx && Math.abs(ly) <= hy &&
+        (!requireContactWith || bodyTouchesWorld(requireContactWith, j.body))) {
       return true;
     }
   }
@@ -161,15 +168,24 @@ export function updateScoreRegionAccum(
   dt: number,
   state: ScoreRegionAccum,
   airTime = 0,
+  world?: RAPIER.World | null,
+  legacyLanding = false,
 ): ScoreRegionAccum {
   if (regions.length === 0 || dt <= 0) return state;
   let penalty = state.penalty;
   let reward = state.reward;
   let landingReward = state.landingReward;
   let touched = state.touchedRewardIds;
-  const canLand = airTime >= LANDING_MIN_AIR_TIME;
+  const landingRegion = regions.find(r => r.kind === 'landing');
+  const supported = !!(landingRegion && world &&
+    jointsForRegionOverlap(creature, landingRegion).some(j => bodyTouchesWorld(world, j.body)));
+  const lastSupport = state.lastSupportAirTime ?? 0;
+  const canLand = legacyLanding ? airTime >= LANDING_MIN_AIR_TIME :
+    supported && airTime - lastSupport >= LANDING_MIN_AIR_TIME;
+  const consumedAirTime = supported ? airTime : lastSupport;
   for (const region of regions) {
-    if (!jointOverlapsRegion(creature, region)) continue;
+    if (!jointOverlapsRegion(creature, region,
+      region.kind === 'landing' && !legacyLanding ? world ?? undefined : undefined)) continue;
     const r = clampScoreRegion(region);
     if (r.kind === 'penalty') {
       penalty += r.rate * dt;
@@ -193,11 +209,11 @@ export function updateScoreRegionAccum(
     penalty === state.penalty &&
     reward === state.reward &&
     landingReward === state.landingReward &&
-    touched === state.touchedRewardIds
+    touched === state.touchedRewardIds && consumedAirTime === lastSupport
   ) {
     return state;
   }
-  return { penalty, reward, landingReward, touchedRewardIds: touched };
+  return { penalty, reward, landingReward, touchedRewardIds: touched, lastSupportAirTime: consumedAirTime };
 }
 
 /** Apply region delta after task base score, before non-negative clamp. */
@@ -219,6 +235,14 @@ export function hasSuccessfulLanding(accum: ScoreRegionAccum): boolean {
  * C2.9 deepen — stop this individual's episode after a credited landing.
  * Does not mark a fall; scoring keeps the landing bonus.
  */
-export function shouldEndEpisodeOnLanding(accum: ScoreRegionAccum): boolean {
-  return isFeatureEnabled('endEpisodeOnLanding') && hasSuccessfulLanding(accum);
+export function shouldEndEpisodeOnLanding(
+  accum: ScoreRegionAccum,
+  courseAccum?: CourseMarkerAccum,
+): boolean {
+  if (!isFeatureEnabled('endEpisodeOnLanding') || !hasSuccessfulLanding(accum)) {
+    return false;
+  }
+  // A landing target can precede an authored finish line. Keep driving until
+  // that course is complete instead of making its finish unreachable.
+  return !courseAccum?.hasStartAndFinish || courseAccum.finished;
 }

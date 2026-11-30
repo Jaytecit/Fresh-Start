@@ -11,7 +11,30 @@ import {
   SPAWN_MAX_Y,
   SPAWN_MIN_X,
   SPAWN_MIN_Y,
-} from '../physics/constants';
+  TOWER_MAX_BASE_W,
+  TOWER_MAX_HEIGHT,
+  TOWER_MIN_BASE_W,
+  TOWER_MIN_HEIGHT,
+} from '../physics/constants.js';
+
+export function clampTower(tower: EnvTower): EnvTower {
+  const x = Number.isFinite(tower.x) ? tower.x : 0;
+  const baseW = Math.min(
+    TOWER_MAX_BASE_W,
+    Math.max(
+      TOWER_MIN_BASE_W,
+      Math.abs(Number.isFinite(tower.baseW) ? tower.baseW : TOWER_MIN_BASE_W),
+    ),
+  );
+  const height = Math.min(
+    TOWER_MAX_HEIGHT,
+    Math.max(
+      TOWER_MIN_HEIGHT,
+      Math.abs(Number.isFinite(tower.height) ? tower.height : TOWER_MIN_HEIGHT),
+    ),
+  );
+  return { x, baseW, height };
+}
 
 export type EnvTheme = 'plain' | 'dusk' | 'mint' | 'slate';
 

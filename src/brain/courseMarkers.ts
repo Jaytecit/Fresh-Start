@@ -5,9 +5,9 @@
 import {
   OBSTACLE_MAX_SIZE,
   OBSTACLE_MIN_SIZE,
-} from '../physics/constants';
+} from '../physics/constants.js';
 import type { SpawnedCreature } from '../physics/spawn';
-import { isFeatureEnabled } from '../port/featureFlags';
+import { isFeatureEnabled } from '../port/featureFlags.js';
 import type {
   CourseMarkerKind,
   EnvironmentDesign,
@@ -18,7 +18,7 @@ import {
   COURSE_MARKER_DEFAULT_W,
   SPRINT_CHECKPOINT_BONUS,
   SPRINT_FINISH_BONUS,
-} from './constants';
+} from './constants.js';
 
 export interface CourseMarkerAccum {
   /** True after overlapping a start marker (or true immediately if none exist). */

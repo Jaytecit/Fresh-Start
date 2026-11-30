@@ -1,7 +1,7 @@
 /**
  * Resolve a saved model's creature design from a candidate pool (packages, bundled, editor).
  */
-import type { CreatureDesign } from '../creature/types';
+import { cloneDesign, type CreatureDesign } from '../creature/types';
 import { bodyFingerprint } from './bestEver';
 import type { SavedModel } from './savedModels';
 
@@ -15,6 +15,7 @@ export function resolveDesignForModel(
   model: SavedModel,
   pool: CreatureDesign[],
 ): CreatureDesign | null {
+  if (model.trainedDesign) return cloneDesign(model.trainedDesign);
   const target = bodyFpFromModel(model);
   for (const design of pool) {
     if (bodyFingerprint(design) === target) return design;

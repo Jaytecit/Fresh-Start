@@ -1,4 +1,7 @@
 import { useEffect, useRef } from 'react';
+import { observeEditorPaint } from '../editor/observeEditorPaint';
+import { frameCourse } from './frameCourse';
+import { EditorSurface, type EditPointer } from '../editor/EditorSurface';
 import type { CreatureDesign } from '../creature/types';
 import { ENV_EDITOR_GRID, snapToGrid } from '../editor/grid';
 import { paintCreatureWorldGhost } from '../library/creaturePreviewPaint';
@@ -30,11 +33,6 @@ import {
   hitTestEnv,
   localToWorld,
   markerHandles,
-  moveMarker,
-  moveObstacle,
-  moveRegion,
-  moveSpawn,
-  moveTower,
   obstacleHandles,
   placeCourseMarkerAt,
   placeObstacleAt,
@@ -110,39 +108,18 @@ interface Props {
   referenceDesign?: CreatureDesign;
   /** Bottom chrome height in CSS px for camera framing. */
   viewportInsetBottom?: number;
+  frameRequest?: number;
+  frameTarget?: 'course' | 'spawn';
+  onSpawnOffscreen?: (offscreen: boolean) => void;
 }
 
 type DragState =
   | {
-      kind: 'moveObstacle';
-      id: string;
-      lastX: number;
-      lastY: number;
-      moved: boolean;
-    }
-  | {
-      kind: 'moveRegion';
-      id: string;
-      lastX: number;
-      lastY: number;
-      moved: boolean;
-    }
-  | {
-      kind: 'moveMarker';
-      id: string;
-      lastX: number;
-      lastY: number;
-      moved: boolean;
-    }
-  | {
-      kind: 'moveTower';
-      lastX: number;
-      moved: boolean;
-    }
-  | {
-      kind: 'moveSpawn';
-      lastX: number;
-      lastY: number;
+      kind: 'translate';
+      base: EnvironmentDesign;
+      items: EnvSelectable[];
+      start: Vec2;
+      anchor: Vec2;
       moved: boolean;
     }
   | {
@@ -176,12 +153,6 @@ type DragState =
   | {
       kind: 'rotateMarker';
       id: string;
-      moved: boolean;
-    }
-  | {
-      kind: 'moveMulti';
-      lastX: number;
-      lastY: number;
       moved: boolean;
     }
   | {
@@ -239,8 +210,13 @@ export function EnvEditorCanvas({
   onSelect,
   referenceDesign,
   viewportInsetBottom = 0,
+  frameRequest = 0,
+  frameTarget = 'course',
+  onSpawnOffscreen,
 }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const repaint = useRef<() => void>(() => {});
+  useEffect(() => repaint.current(), [environment, tool, selection, snapEnabled, referenceDesign, frameRequest, viewportInsetBottom]);
   const camRef = useRef<Camera>(createEnvCamera());
   const panRef = useRef({ active: false, lastX: 0, lastY: 0 });
   const dragRef = useRef<DragState | null>(null);
@@ -253,6 +229,12 @@ export function EnvEditorCanvas({
   const onSelectRef = useRef(onSelect);
   const onToolChangeRef = useRef(onToolChange);
   const insetRef = useRef(viewportInsetBottom);
+  const frameRequestRef = useRef(frameRequest);
+  const frameTargetRef = useRef(frameTarget);
+  frameTargetRef.current = frameTarget;
+  const offscreenCallback = useRef(onSpawnOffscreen);
+  offscreenCallback.current = onSpawnOffscreen;
+  frameRequestRef.current = frameRequest;
   const referenceDesignRef = useRef(referenceDesign);
   /** Hover snap while ramp tool is armed (before / during draw). */
   const rampHoverRef = useRef<Vec2 | null>(null);
@@ -284,20 +266,35 @@ export function EnvEditorCanvas({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    let raf = 0;
+    let viewWidth = 0, viewHeight = 0, framed = -1;
+    let wasOffscreen: boolean | undefined;
     const paint = () => {
       const rect = canvas.getBoundingClientRect();
       const dpr = window.devicePixelRatio || 1;
       const w = rect.width;
       const h = rect.height;
-      canvas.width = Math.floor(w * dpr);
-      canvas.height = Math.floor(h * dpr);
+      if (canvas.width !== Math.floor(w * dpr)) canvas.width = Math.floor(w * dpr);
+      if (canvas.height !== Math.floor(h * dpr)) canvas.height = Math.floor(h * dpr);
+      if (w > 0 && h > 0 && (viewWidth !== w || viewHeight !== h || framed !== frameRequestRef.current)) {
+        if (frameTargetRef.current === 'spawn') {
+          const spawn = resolveSpawn(envRef.current);
+          Object.assign(camRef.current, { x: spawn.x, y: spawn.y, zoom: Math.min(18, Math.max(2, w / 24)) });
+        } else Object.assign(camRef.current, frameCourse(envRef.current, w, h));
+        viewWidth = w; viewHeight = h; framed = frameRequestRef.current;
+      }
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
       const cam = camRef.current;
       cam.insetBottom = insetRef.current;
 
       const env = envRef.current;
+      const spawn = resolveSpawn(env);
+      const screen = worldToScreen(cam, w, h, spawn.x, spawn.y);
+      const offscreen = screen.x < 0 || screen.x > w || screen.y < 0 || screen.y > h - cam.insetBottom;
+      if (offscreen !== wasOffscreen) {
+        wasOffscreen = offscreen;
+        offscreenCallback.current?.(offscreen);
+      }
       if (isFeatureEnabled('parallaxSky')) {
         drawParallaxSky(ctx, cam, w, h, env.theme);
       } else {
@@ -400,15 +397,16 @@ export function EnvEditorCanvas({
         drawSimAxisRulers(ctx, cam, w, h);
       }
 
-      raf = requestAnimationFrame(paint);
     };
-    raf = requestAnimationFrame(paint);
-    return () => cancelAnimationFrame(raf);
+    const observer = observeEditorPaint(canvas, paint);
+    repaint.current = observer.request;
+    return () => { observer.disconnect(); repaint.current = () => {}; };
   }, []);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
+      if (target !== canvasRef.current || document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')) return;
       const inField =
         target &&
         (target.tagName === 'INPUT' ||
@@ -462,7 +460,7 @@ export function EnvEditorCanvas({
         onSelectRef.current(result.items);
         onChangeRef.current(result.env);
       }
-      if (e.key === 'r' || e.key === 'R') {
+      if ((e.key === 'r' || e.key === 'R') && !e.metaKey && !e.ctrlKey) {
         const sel = selectionRef.current;
         if (sel.length === 0) return;
         e.preventDefault();
@@ -485,7 +483,7 @@ export function EnvEditorCanvas({
     };
   }, []);
 
-  const clientToLocal = (e: React.PointerEvent) => {
+  const clientToLocal = (e: EditPointer) => {
     const canvas = canvasRef.current!;
     const rect = canvas.getBoundingClientRect();
     return {
@@ -562,9 +560,7 @@ export function EnvEditorCanvas({
     });
   };
 
-  const onPointerDown = (e: React.PointerEvent) => {
-    const canvas = canvasRef.current!;
-    canvas.setPointerCapture(e.pointerId);
+  const onPointerDown = (e: EditPointer) => {
 
     if (e.button === 1 || (e.button === 0 && (e.altKey || spaceRef.current))) {
       panRef.current = { active: true, lastX: e.clientX, lastY: e.clientY };
@@ -719,6 +715,16 @@ export function EnvEditorCanvas({
 
     // Select tool — handles on primary / multi footprint.
     const selected = selectionRef.current;
+    const beginMove = (items: EnvSelectable[]) => {
+      const fp = multiSelectionFootprint(env, items);
+      if (!fp) return;
+      const item = items.length === 1 ? items[0] : null;
+      const obstacle = item?.kind === 'obstacle' ? env.obstacles.find(o => o.id === item.id) : null;
+      dragRef.current = {
+        kind: 'translate', base: env, items, start: world,
+        anchor: obstacle ?? { x: fp.cx, y: fp.cy }, moved: false,
+      };
+    };
     const primary = primarySelection(selected);
     const groupFp =
       selected.length > 1 ? multiSelectionFootprint(env, selected) : null;
@@ -746,12 +752,7 @@ export function EnvEditorCanvas({
         Math.abs(worldToLocal(world.x, world.y, fp).lx) <= fp.hw &&
         Math.abs(worldToLocal(world.x, world.y, fp).ly) <= fp.hh
       ) {
-        dragRef.current = {
-          kind: 'moveMulti',
-          lastX: world.x,
-          lastY: world.y,
-          moved: false,
-        };
+        beginMove(selected);
         return;
       }
     }
@@ -880,58 +881,16 @@ export function EnvEditorCanvas({
       selected.some((s) => sameSelectable(s, hit))
     ) {
       // Keep multi-selection and start group move.
-      dragRef.current = {
-        kind: 'moveMulti',
-        lastX: world.x,
-        lastY: world.y,
-        moved: false,
-      };
+      beginMove(selected);
       return;
     } else {
       onSelectRef.current([hit]);
     }
 
-    if (hit.kind === 'obstacle') {
-      dragRef.current = {
-        kind: 'moveObstacle',
-        id: hit.id,
-        lastX: world.x,
-        lastY: world.y,
-        moved: false,
-      };
-    } else if (hit.kind === 'region') {
-      dragRef.current = {
-        kind: 'moveRegion',
-        id: hit.id,
-        lastX: world.x,
-        lastY: world.y,
-        moved: false,
-      };
-    } else if (hit.kind === 'marker') {
-      dragRef.current = {
-        kind: 'moveMarker',
-        id: hit.id,
-        lastX: world.x,
-        lastY: world.y,
-        moved: false,
-      };
-    } else if (hit.kind === 'tower') {
-      dragRef.current = {
-        kind: 'moveTower',
-        lastX: world.x,
-        moved: false,
-      };
-    } else if (hit.kind === 'spawn') {
-      dragRef.current = {
-        kind: 'moveSpawn',
-        lastX: world.x,
-        lastY: world.y,
-        moved: false,
-      };
-    }
+    if (hit.kind !== 'terrain') beginMove([hit]);
   };
 
-  const onPointerMove = (e: React.PointerEvent) => {
+  const onPointerMove = (e: EditPointer) => {
     if (panRef.current.active) {
       const dx = e.clientX - panRef.current.lastX;
       const dy = e.clientY - panRef.current.lastY;
@@ -1001,23 +960,13 @@ export function EnvEditorCanvas({
 
     let env = envRef.current;
 
-    if (drag.kind === 'moveMulti') {
-      let dx = world.x - drag.lastX;
-      let dy = world.y - drag.lastY;
-      if (snapRef.current) {
-        const fp = multiSelectionFootprint(env, selectionRef.current);
-        if (fp) {
-          const snapped = snapToGrid(fp.cx + dx, fp.cy + dy, true, ENV_EDITOR_GRID);
-          dx = snapped.x - fp.cx;
-          dy = snapped.y - fp.cy;
-        }
-      }
-      if (Math.abs(dx) < 1e-9 && Math.abs(dy) < 1e-9) return;
-      env = moveSelection(env, selectionRef.current, dx, dy);
-      drag.lastX = world.x;
-      drag.lastY = world.y;
-      drag.moved = true;
-      envRef.current = env;
+    if (drag.kind === 'translate') {
+      const pointerX = world.x - drag.start.x, pointerY = world.y - drag.start.y;
+      const target = snapToGrid(drag.anchor.x + pointerX, drag.anchor.y + pointerY, snapRef.current, ENV_EDITOR_GRID);
+      const dx = Math.abs(pointerX) < 1e-9 ? 0 : target.x - drag.anchor.x;
+      const dy = Math.abs(pointerY) < 1e-9 ? 0 : target.y - drag.anchor.y;
+      drag.moved = Math.abs(dx) > 1e-9 || Math.abs(dy) > 1e-9;
+      envRef.current = drag.moved ? moveSelection(drag.base, drag.items, dx, dy) : drag.base;
       return;
     }
 
@@ -1032,114 +981,6 @@ export function EnvEditorCanvas({
       return;
     }
 
-    if (drag.kind === 'moveObstacle') {
-      let dx = world.x - drag.lastX;
-      let dy = world.y - drag.lastY;
-      if (snapRef.current) {
-        const o = env.obstacles.find((ob) => ob.id === drag.id);
-        if (o) {
-          const snapped = snapToGrid(o.x + dx, o.y + dy, true, ENV_EDITOR_GRID);
-          dx = snapped.x - o.x;
-          dy = snapped.y - o.y;
-        }
-      }
-      if (Math.abs(dx) < 1e-9 && Math.abs(dy) < 1e-9) return;
-      env = {
-        ...env,
-        obstacles: env.obstacles.map((o) =>
-          o.id === drag.id ? moveObstacle(o, dx, dy) : o,
-        ),
-      };
-      drag.lastX = world.x;
-      drag.lastY = world.y;
-      drag.moved = true;
-      envRef.current = env;
-      return;
-    }
-
-    if (drag.kind === 'moveRegion') {
-      let dx = world.x - drag.lastX;
-      let dy = world.y - drag.lastY;
-      const regions = env.regions ?? [];
-      if (snapRef.current) {
-        const r = regions.find((reg) => reg.id === drag.id);
-        if (r) {
-          const snapped = snapToGrid(r.x + dx, r.y + dy, true, ENV_EDITOR_GRID);
-          dx = snapped.x - r.x;
-          dy = snapped.y - r.y;
-        }
-      }
-      if (Math.abs(dx) < 1e-9 && Math.abs(dy) < 1e-9) return;
-      env = {
-        ...env,
-        regions: regions.map((r) =>
-          r.id === drag.id ? moveRegion(r, dx, dy) : r,
-        ),
-      };
-      drag.lastX = world.x;
-      drag.lastY = world.y;
-      drag.moved = true;
-      envRef.current = env;
-      return;
-    }
-
-    if (drag.kind === 'moveMarker') {
-      let dx = world.x - drag.lastX;
-      let dy = world.y - drag.lastY;
-      const markers = env.markers ?? [];
-      if (snapRef.current) {
-        const m = markers.find((mark) => mark.id === drag.id);
-        if (m) {
-          const snapped = snapToGrid(m.x + dx, m.y + dy, true, ENV_EDITOR_GRID);
-          dx = snapped.x - m.x;
-          dy = snapped.y - m.y;
-        }
-      }
-      if (Math.abs(dx) < 1e-9 && Math.abs(dy) < 1e-9) return;
-      env = {
-        ...env,
-        markers: markers.map((m) =>
-          m.id === drag.id ? moveMarker(m, dx, dy) : m,
-        ),
-      };
-      drag.lastX = world.x;
-      drag.lastY = world.y;
-      drag.moved = true;
-      envRef.current = env;
-      return;
-    }
-
-    if (drag.kind === 'moveTower' && env.tower) {
-      let dx = world.x - drag.lastX;
-      if (snapRef.current) {
-        const snapped = snapToGrid(env.tower.x + dx, 0, true, ENV_EDITOR_GRID);
-        dx = snapped.x - env.tower.x;
-      }
-      if (Math.abs(dx) < 1e-9) return;
-      env = { ...env, tower: moveTower(env.tower, dx) };
-      drag.lastX = world.x;
-      drag.moved = true;
-      envRef.current = env;
-      return;
-    }
-
-    if (drag.kind === 'moveSpawn') {
-      const cur = resolveSpawn(env);
-      let dx = world.x - drag.lastX;
-      let dy = world.y - drag.lastY;
-      if (snapRef.current) {
-        const snapped = snapToGrid(cur.x + dx, cur.y + dy, true, ENV_EDITOR_GRID);
-        dx = snapped.x - cur.x;
-        dy = snapped.y - cur.y;
-      }
-      if (Math.abs(dx) < 1e-9 && Math.abs(dy) < 1e-9) return;
-      env = { ...env, spawn: moveSpawn(cur, dx, dy) };
-      drag.lastX = world.x;
-      drag.lastY = world.y;
-      drag.moved = true;
-      envRef.current = env;
-      return;
-    }
 
     if (drag.kind === 'resizeObstacle') {
       const snapped = snapToGrid(world.x, world.y, snapRef.current, ENV_EDITOR_GRID);
@@ -1273,15 +1114,12 @@ export function EnvEditorCanvas({
   }, []);
 
   return (
-    <canvas
-      ref={canvasRef}
-      className="viewport-canvas"
-      onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={onPointerUp}
-      onPointerCancel={onPointerUp}
-      onContextMenu={(e) => e.preventDefault()}
-    />
+    <EditorSurface label="Course editor" canvas={canvasRef} camera={camRef} grid={ENV_EDITOR_GRID}
+      minZoom={ENV_CAM_ZOOM_MIN} maxZoom={ENV_CAM_ZOOM_MAX} twoStep={tool === 'ramp' || tool === 'stair'}
+      down={onPointerDown} move={onPointerMove} up={onPointerUp} cancel={() => {
+        dragRef.current = null; rampHoverRef.current = null; panRef.current.active = false;
+        envRef.current = environment;
+      }}/>
   );
 }
 

@@ -1,5 +1,7 @@
 import type { MorphGenes } from '../creature/morphGenes';
 import type { CreatureDesign } from '../creature/types';
+import type { EnvironmentDesign } from '../env/types';
+import type { EvaluationSettings } from './evaluationSettings';
 
 export type TaskId =
   | 'run'
@@ -102,6 +104,16 @@ export interface Genome {
   morph?: MorphGenes;
   /** Per-member body graph; omitted when structural morph evolve is off. */
   topology?: CreatureDesign;
+  /** The evaluated phenotype and its runnable, contiguous actuator layout. GA genes remain above. */
+  replay?: {
+    design: CreatureDesign;
+    trainingSource?: import('../library/bodySnapshot').TrainingBodySource;
+    environment: EnvironmentDesign;
+    task: TaskId;
+    shape: NetworkShape;
+    weights: Float32Array;
+    evaluation: EvaluationSettings;
+  };
 }
 
 export interface EvolutionProgress {

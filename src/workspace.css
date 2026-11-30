@@ -1,0 +1,89 @@
+.studio-navigation, .studio-context, .studio-transport, .studio-sheet-heading {
+  display: flex;
+  align-items: center;
+  gap: .65rem;
+}
+.studio-navigation { min-width: 0; }
+.nav-more { display: none; }
+.studio-context, .studio-transport {
+  flex: 0 0 auto;
+  justify-content: space-between;
+  padding: .5rem clamp(.65rem, 2vw, 1.4rem);
+  background: var(--panel);
+}
+.studio-context { border-bottom: 1px solid var(--panel-border); }
+.studio-context > p { margin: 0; min-width: 0; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .88rem; }
+.studio-context > button, .studio-inspect { flex: 0 0 auto; }
+.studio-transport { border-top: 1px solid var(--panel-border); padding-bottom: max(.5rem, env(safe-area-inset-bottom)); }
+.studio-transport > .dock-summary { display: flex; align-items: center; flex-wrap: wrap; gap: .4rem; min-width: 0; }
+.studio-transport .dock-summary > .button-row { margin: 0; }
+.studio-transport > .dock-summary button { text-transform: capitalize; }
+.studio-primary { background: var(--accent); color: #17120c; border-color: var(--accent); }
+.studio-primary:hover:enabled { background: #e7b666; color: #17120c; }
+.studio-sheet {
+  position: fixed; inset: 0 0 0 auto; margin: 0;
+  width: min(41rem, 96vw); height: 100dvh; max-height: 100dvh; max-width: 100%;
+  padding: 0; color: var(--text); background: var(--panel);
+  border: 0; border-left: 1px solid var(--panel-border); overflow: hidden;
+}
+.studio-sheet[open] { display: flex; flex-direction: column; }
+.studio-sheet::backdrop { background: rgb(5 8 12 / 66%); }
+.studio-sheet-heading { justify-content: space-between; padding: 1rem 1.25rem; border-bottom: 1px solid var(--panel-border); }
+.studio-sheet-heading h2 { font: 600 1.35rem/1.2 var(--font-display); margin: 0; }
+.studio-sheet-content { overflow: auto; overscroll-behavior: contain; padding: 1rem 1.25rem; min-height: 0; }
+.studio-sheet .context-strip { display: grid; padding: 0; gap: 1.2rem; }
+.studio-sheet .context-strip-skills, .studio-sheet .context-strip-goals, .studio-sheet .context-strip-pickers { display: flex; flex-flow: column nowrap; align-items: stretch; gap: .45rem; margin: 0; min-width: 0; }
+.studio-sheet .context-strip-picker, .studio-sheet .context-strip-picker select { flex: 0 1 auto; min-width: 0; max-width: 100%; }
+.studio-sheet .context-strip-skill-tabs { display: flex; flex-wrap: wrap; }
+.studio-sheet .context-strip-skill-tabs button { flex: 0 1 auto; }
+.studio-sheet .context-strip-picker .field-row { display: block; }
+.studio-sheet .context-strip-picker .field-row select { width: 100%; }
+.studio-sheet .dock-full, .studio-sheet .creature-dock-grid, .studio-sheet .course-dock-grid, .studio-sheet .train-dock-grid { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; max-height: none; }
+.studio-sheet .panel-stack { margin-top: 1rem; }
+.studio-sheet .topbar-actions, .studio-destinations { display: flex; flex-wrap: wrap; gap: .5rem; }
+.studio-destinations { margin-bottom: 1.25rem; }
+.studio-notice { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem; background:var(--bg); padding:.65rem; margin-bottom:.75rem; }
+.studio-notice p { flex:1 1 13rem; margin:0; }
+.app .viewport-stage:has(> canvas) { isolation: isolate; }
+.studio-empty { position: absolute; inset: auto auto 1.5rem 1.5rem; max-width: min(29rem, calc(100% - 3rem)); padding: .85rem 1rem; color: var(--text); background: var(--panel); border: 1px solid var(--panel-border); border-radius: .5rem; }
+.studio-empty h2 { font: 600 1.35rem/1.2 var(--font-display); margin: 0 0 .35rem; }
+.studio-empty p { font-size: .87rem; margin: 0 0 .7rem; }
+.studio-empty .button-row { flex-wrap: wrap; }
+.studio-transport select { width: auto; max-width: 12rem; }
+.studio-fieldset { display:block; min-width:0; border:0; padding:0; margin:0; }
+.studio-revision { color:var(--text); font-size:.85rem; margin:.4rem 0; }
+.studio-revision summary { cursor:pointer; padding:.35rem 0; }
+.studio-revision p { margin:.3rem 0; }
+.studio-view-controls { position: absolute; top:.65rem; right:.65rem; display:flex; gap:.2rem; }
+.studio-view-controls button { min-width:2.4rem; min-height:2.4rem; }
+.studio-cross { position:absolute; pointer-events:none; transform:translate(-50%,-50%); color:#ffdf8a; font: bold 1.4rem/1 var(--font-ui); }
+.studio-drag-line { position:absolute; pointer-events:none; height:0; border-top:2px dashed var(--accent); transform-origin:left center; }
+.studio-sr { position:absolute; width:1px; height:1px; clip-path:inset(50%); overflow:hidden; white-space:nowrap; }
+.viewport-canvas:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
+@media (max-width: 880px) {
+  .app > .topbar { flex-flow: row nowrap; justify-content: space-between; padding: .4rem .65rem; gap: .4rem; }
+  .app > .topbar .brand h1 { font-size: clamp(.92rem, 3.9vw, 1.5rem); line-height: 1.04; }
+  .app > .topbar > .topbar-actions, .studio-navigation .nav-secondary { display: none; }
+  .studio-navigation { flex: 0 0 auto; gap: .22rem; }
+  .studio-navigation .topbar-tabs { flex-flow: row nowrap; order: 0; gap: .18rem; }
+  .studio-navigation .topbar-tabs button, .studio-navigation .nav-more { display: inline-flex; align-items: center; justify-content: center; padding: .3rem .44rem; min-height: 44px; font-size: .78rem; }
+  .studio-sheet { inset: auto 0 0; width: 100%; height: auto; max-height: 88dvh; border: 0; border-top: 1px solid var(--panel-border); border-radius: .9rem .9rem 0 0; }
+  .studio-sheet-content { padding: .85rem .85rem max(1rem,env(safe-area-inset-bottom)); }
+  .studio-context > button, .studio-transport button, .studio-transport select, .studio-sheet button { min-height: 44px; }
+  .studio-transport { flex-wrap: wrap; justify-content: flex-start; gap: .28rem .4rem; }
+  .studio-transport > .dock-summary { flex: 1 1 auto; gap: .24rem; }
+  .studio-transport .button-row { gap: .2rem; }
+  .studio-transport .dock-summary-stats { display: none; }
+  .studio-transport button { font-size: .8rem; padding: .28rem .48rem; }
+  .studio-transport .studio-inspect { margin-left: auto; }
+  .studio-empty { inset: auto .65rem .65rem; max-width: none; }
+}
+.tutorial-entry { height: calc(100dvh - 3.5rem); overflow-y: auto; }
+.studio-short-label { display: none; }
+@media (max-width: 440px) {
+  .studio-transport { column-gap: .2rem; }
+  .studio-transport button { min-width: 44px; padding-inline: .3rem; }
+  .studio-long-label { display: none; }
+  .studio-short-label { display: inline; }
+  .studio-context > p { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; overflow-wrap: anywhere; }
+}

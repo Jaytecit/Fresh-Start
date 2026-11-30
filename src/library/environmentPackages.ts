@@ -2,8 +2,8 @@
  * F4 — Environments repository (versioned localStorage).
  * Obstacles spawn via Simulation.setEnvironment when staticObstacles is on.
  *
- * Schema 2 = ENV_WORLD_SCALE authored sizes. Pre-v2 packages are wiped (not
- * migrated) so old spawn/obstacle coords cannot conflict with the new scale.
+ * Schema 2 = ENV_WORLD_SCALE authored sizes. Older stores are preserved for
+ * recovery; they are not interpreted at the current scale without migration.
  */
 import { BUILTIN_GAUNTLET_ENV_ID, gauntletEnv } from '../env/gauntletEnv';
 import {
@@ -13,9 +13,8 @@ import {
 } from '../env/types';
 
 export const ENVIRONMENT_PACKAGE_SCHEMA = 2;
+import { readLibrary, writeLibrary } from './libraryStore';
 const STORAGE_KEY = 'freshstart_environment_packages_v2';
-/** Pre–env-world-scale store; cleared on load. */
-const LEGACY_STORAGE_KEY = 'freshstart_environment_packages_v1';
 
 export type EnvPackageSource =
   | 'studio-draft'
@@ -49,41 +48,22 @@ function newId(): string {
   return `env_${now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
-function clearLegacyStores(): void {
-  try {
-    localStorage.removeItem(LEGACY_STORAGE_KEY);
-  } catch {
-    /* ignore */
-  }
-}
-
-function readAll(): EnvironmentPackage[] {
-  clearLegacyStores();
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as EnvironmentPackage[];
-    if (!Array.isArray(parsed)) return [];
-    const valid = parsed.filter(
-      (pkg) =>
-        pkg &&
-        typeof pkg === 'object' &&
-        typeof pkg.schemaVersion === 'number' &&
-        pkg.schemaVersion >= ENVIRONMENT_PACKAGE_SCHEMA,
-    );
-    if (valid.length !== parsed.length) {
-      writeAll(valid);
-    }
-    return valid;
-  } catch {
-    return [];
-  }
+function readAll(forUpdate = false): EnvironmentPackage[] {
+  return readLibrary<EnvironmentPackage>(STORAGE_KEY, forUpdate);
 }
 
 function writeAll(items: EnvironmentPackage[]): void {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
+  writeLibrary(STORAGE_KEY, items);
 }
 
+function commit<T>(items: EnvironmentPackage[], value: T): RepoResult<T> {
+  try {
+    writeAll(items);
+    return { ok: true, value };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
 export function builtinFlatGround(): EnvironmentPackage {
   const t = 0;
   return {
@@ -115,7 +95,8 @@ export function builtinGauntlet(): EnvironmentPackage {
 }
 
 export function loadEnvironmentPackages(): EnvironmentPackage[] {
-  return readAll().filter((p) => p.source !== 'builtin');
+  return readAll().filter((p) =>
+    p && p.schemaVersion === ENVIRONMENT_PACKAGE_SCHEMA && p.source !== 'builtin');
 }
 
 /** User packages plus builtin courses for UI pickers. */
@@ -144,7 +125,7 @@ export function saveNewEnvironmentPackage(
       source: opts?.source ?? 'user',
       notes: opts?.notes,
     };
-    const all = readAll();
+    const all = readAll(true);
     all.push(pkg);
     writeAll(all);
     return { ok: true, value: pkg };
@@ -179,8 +160,7 @@ export function saveEnvironmentRevision(
     notes: update.notes ?? prev.notes,
   };
   all[idx] = next;
-  writeAll(all);
-  return { ok: true, value: next };
+  return commit(all, next);
 }
 
 export function deleteEnvironmentPackage(id: string): RepoResult<true> {
@@ -190,8 +170,7 @@ export function deleteEnvironmentPackage(id: string): RepoResult<true> {
   if (pkg.source === 'builtin') {
     return { ok: false, error: 'Builtin packages are read-only' };
   }
-  writeAll(all.filter((p) => p.id !== id));
-  return { ok: true, value: true };
+  return commit<true>(all.filter((p) => p.id !== id), true);
 }
 
 export function duplicateEnvironmentPackage(

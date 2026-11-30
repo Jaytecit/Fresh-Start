@@ -565,10 +565,9 @@ export function CombatDock({
           {mode === 'race' && lastRace && !raceRunning && (
             <p className="hint">
               A {lastRace.fitness[0].toFixed(3)}
-              {lastRace.fitness[0] >= lastRace.fitness[1] ? ' · winner' : ''}
               {' · '}
               B {lastRace.fitness[1].toFixed(3)}
-              {lastRace.fitness[1] > lastRace.fitness[0] ? ' · winner' : ''}
+              {' · '}{lastRace.winner === null ? 'Draw' : lastRace.winner === 0 ? 'Corner A wins' : 'Corner B wins'}
             </p>
           )}
         </div>

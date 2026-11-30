@@ -14,6 +14,7 @@ import {
   RAYCAST_OBS_COUNT,
   TOURNAMENT_SIZE,
   clampPhaseClockHz,
+  isRaycastObservationCount,
   type BrainHz,
 } from '../brain/constants';
 import {
@@ -39,6 +40,8 @@ import {
   DEFAULT_GOAL_PRIORITIES,
   type GoalPriorities,
 } from '../brain/goalPriorities';
+import type { EvaluationSettings } from '../brain/evaluationSettings';
+import { compactActuatorPolicy } from '../brain/replayPolicy';
 import {
   cloneWeights,
   createRng,
@@ -46,7 +49,7 @@ import {
   makeShape,
   randomWeights,
 } from '../brain/network';
-import { transplantWeights } from '../brain/transplantWeights';
+import { transplantWeights, transplantWeightsMapped } from '../brain/transplantWeights';
 import {
   createFootLiftState,
   instantUprightQuality,
@@ -56,6 +59,7 @@ import {
 import {
   emptyMetrics,
   scoreTaskPerformance,
+  taskScoreContextForEnvironment,
   updateFallState,
   updateJumpFlightTrackers,
   type TaskEpisodeMetrics,
@@ -119,6 +123,7 @@ import {
 } from '../boxing/hitProbes';
 import { enableBoxingOpponentContact } from '../boxing/opponentContact';
 import {
+  boxingBoutStopped,
   boxingCountRemaining,
   createBoxingFighterClock,
   isBoxingTkoHit,
@@ -284,7 +289,6 @@ import {
   cloneTopology,
   morphForTopology,
   mutateStructure,
-  remapPaddedActuatorDrives,
   structureChannelBudget,
 } from '../creature/structureGenes';
 import { isFeatureEnabled } from '../port/featureFlags';
@@ -302,6 +306,7 @@ import {
   clampFootFriction,
   destroyCreature,
   spawnCreature,
+  jointSpawnMass,
   syncCreatureSoftCcd,
   type SpawnOffset,
   type SpawnedCreature,
@@ -473,6 +478,9 @@ interface CohortMember {
   memberDesign?: CreatureDesign;
   /** Per-member MLP shape when cohort members differ (H2H). */
   memberShape?: NetworkShape;
+  /** Locomotion candidates use independent Rapier islands and solver history. */
+  rollout?: Simulation;
+  terminalMetrics?: TaskEpisodeMetrics;
 }
 
 interface DiscoDancerRuntime {
@@ -494,10 +502,17 @@ export interface HeadToHeadEntry {
 }
 
 export interface HeadToHeadResult {
+  winner: 0 | 1 | null;
   fitness: [number, number];
   metrics: [TaskEpisodeMetrics, TaskEpisodeMetrics];
   roundCount?: number;
   heatWins?: [number, number];
+}
+
+/** Scores are displayed to three decimal places in both race views. */
+export function raceWinner(scores: readonly [number, number]): 0 | 1 | null {
+  const difference = Math.round(scores[0] * 1000) - Math.round(scores[1] * 1000);
+  return difference === 0 ? null : difference > 0 ? 0 : 1;
 }
 
 export interface HeadToHeadOptions {
@@ -657,6 +672,8 @@ export interface EpisodeCompleteSnapshot {
 }
 
 interface SoloEpisodeWatch {
+  priorities: GoalPriorities | null;
+  stopAfterFall: boolean;
   design: CreatureDesign;
   task: TaskId;
   startX: number;
@@ -684,6 +701,7 @@ interface SoloEpisodeWatch {
 
 interface LiveEvolveState {
   design: CreatureDesign;
+  trainingSource?: NonNullable<Genome['replay']>['trainingSource'];
   task: TaskId;
   shape: NetworkShape;
   population: Genome[];
@@ -729,7 +747,7 @@ interface LiveEvolveState {
     stopAfterFall: boolean;
   };
   /** D13 — score-mix priorities (not physics). */
-  priorities: GoalPriorities;
+  priorities: GoalPriorities | null;
   /** D17 — soft morph evolve. */
   morphEvolve: boolean;
   /** D18 — grow/prune topology with padded brain. */
@@ -838,6 +856,7 @@ interface JoustLiveEvolveState {
 
 export interface LiveEvolveOptions {
   design: CreatureDesign;
+  trainingSource?: NonNullable<Genome['replay']>['trainingSource'];
   task?: TaskId;
   populationSize?: number;
   batchSize?: number;
@@ -850,6 +869,7 @@ export interface LiveEvolveOptions {
     weights: Float32Array;
     morph?: Genome['morph'];
     topology?: Genome['topology'];
+    replay?: Genome['replay'];
   };
   /** D10–D12 — GA search knobs (defaults match constants). */
   breed?: BreedOptions & {
@@ -858,7 +878,7 @@ export interface LiveEvolveOptions {
     stopAfterFall?: boolean;
   };
   /** D13 — fitness priority remapping. */
-  priorities?: GoalPriorities;
+  priorities?: GoalPriorities | null;
   /** D17 — evolve morph genes with the brain. */
   morphEvolve?: boolean;
   /** D18 — grow/prune joints/bones/muscles (requires morphEvolve). */
@@ -883,7 +903,7 @@ function includeWheelActuators(): boolean {
 
 /** Loco observation input count for the current raycast setting. */
 export function locoObsInputCount(raycast?: boolean): number {
-  return raycastObsEnabled(raycast) ? RAYCAST_OBS_COUNT : OBS_COUNT;
+  return raycastObsEnabled(raycast ?? true) ? RAYCAST_OBS_COUNT : OBS_COUNT;
 }
 
 /** MLP shape for a design after drive-group collapse (+ wheel channels). */
@@ -1102,33 +1122,17 @@ function designWheelRadius(design: CreatureDesign | null | undefined): number {
   return WHEEL_RADIUS_DEFAULT;
 }
 
-function jointAuthorMass(
-  design: CreatureDesign | null | undefined,
-  j: { id: number; isFoot?: boolean; isWheel?: boolean; mass?: number },
-): number {
-  if (j.isWheel && design?.wheelMass !== undefined) {
-    return clampWheelMass(design.wheelMass);
-  }
-  if (j.isFoot && design?.footMass !== undefined) {
-    return clampFootMass(design.footMass);
-  }
-  if (j.isWheel) return designWheelMass(design);
-  if (j.isFoot) return designFootMass(design);
-  return j.mass ?? DEFAULT_JOINT_MASS;
-}
-
 /** Restore joint masses from the design (feet/wheels honor design masses). */
 function restoreJointMassesFromDesign(
   creature: SpawnedCreature,
   design: CreatureDesign | null | undefined,
 ): void {
-  const byId = new Map(
-    (design?.joints ?? []).map((j) => [j.id, jointAuthorMass(design, j)]),
-  );
+  if (!design) return;
+  const byId = new Map(design.joints.map((j) => [j.id, jointSpawnMass(design, j)]));
   for (const j of creature.joints) {
     setRigidBodyMass(
       j.body,
-      byId.get(j.id) ?? jointAuthorMass(design, j),
+      byId.get(j.id) ?? DEFAULT_JOINT_MASS,
     );
   }
 }
@@ -1158,6 +1162,8 @@ function applyExtraForces(
 }
 
 export class Simulation {
+  /** Called after each physics tick, including when several ticks share a rendered frame. */
+  onFixedStep?: () => void;
   world: RAPIER.World | null = null;
   creature: SpawnedCreature | null = null;
   design: CreatureDesign | null = null;
@@ -1218,6 +1224,7 @@ export class Simulation {
   brainHz: BrainHz = BRAIN_HZ;
   /** Open-loop loco phase clock (obs 10–11). 0 = off. */
   private phaseClockHz = PHASE_CLOCK_HZ;
+  private legacyLanding = false;
   private muscleVisual: MuscleVisualState[] = [];
   private accumulator = 0;
   private brainShape: NetworkShape | null = null;
@@ -1226,7 +1233,7 @@ export class Simulation {
   private brainDrives: number[] = [];
   private brainAccumulator = 0;
   /** D7 deepen — loco brains use raycast whiskers when true. */
-  private raycastObservations = false;
+  private raycastObservations = isFeatureEnabled('raycastObservations');
   private obsBuf = new Float32Array(OBS_COUNT);
   private outBuf = new Float32Array(16);
   private hidBuf = new Float32Array(32);
@@ -1321,6 +1328,45 @@ export class Simulation {
     this.world = createWorld(this.worldGrip);
   }
 
+  dispose(): void {
+    this.clearCohort();
+    this.world?.free();
+    this.world = null;
+    this.creature = null;
+    this.design = null;
+    this.course = this.roughCourse = null;
+    this.envObstacles = this.envTerrain = this.envTower = null;
+    this.discoDancers = [];
+    this.discoArenaFeel = false;
+    this.live = this.boxingLive = this.joustingLive = null;
+    this.h2h = this.h2hFinished = this.boxing = this.boxingFinished = null;
+    this.jousting = this.joustingFinished = null;
+    this.boxingPreviousBrainHz = null;
+    this.soloWatch = null;
+    this.running = false;
+  }
+
+  /** A scored replay starts with the same fresh broad-phase and contact ordering as a candidate. */
+  playRecordedEpisode(policy: NonNullable<Genome['replay']>): void {
+    this.dispose();
+    try {
+      this.world = createWorld(policy.evaluation.worldGrip);
+      this.task = 'run';
+      this.driveMode = 'idle';
+      this.applyEvaluation(policy.evaluation);
+      this.setRaycastObservations(isRaycastObservationCount(policy.shape.inputCount));
+      this.setEnvironment(policy.environment);
+      this.setTask(policy.task);
+      this.loadDesign(policy.design);
+      this.setBrain(policy.shape, policy.weights);
+      this.driveMode = 'brain';
+      this.beginSoloEpisodeWatch(policy.evaluation.episodeSeconds, policy.evaluation.priorities, policy.evaluation.stopAfterFall);
+    } catch (error) {
+      this.dispose();
+      throw error;
+    }
+  }
+
   get isEvolving(): boolean {
     return this.live !== null || this.boxingLive !== null || this.joustingLive !== null;
   }
@@ -1394,8 +1440,6 @@ export class Simulation {
     this.wheelRadius = designWheelRadius(design);
     if (this.driveMode === 'disco') {
       this.applyDiscoPuppetBodyTune();
-    } else {
-      this.applyAuthorMassTune();
     }
   }
 
@@ -1523,7 +1567,6 @@ export class Simulation {
     if (this.creature && this.discoDancers.length === 0) {
       resetCreatureBodyTune(this.creature);
       restoreJointMassesFromDesign(this.creature, this.design);
-      this.applyAuthorMassTune();
     }
   }
 
@@ -1531,11 +1574,30 @@ export class Simulation {
    * Watch a single brain-driven episode (Play best) and emit metrics at the end.
    * Call after loadDesign + setBrain.
    */
-  beginSoloEpisodeWatch(episodeSeconds = EPISODE_SECONDS): void {
+  evaluationSettings(episodeSeconds = EPISODE_SECONDS, priorities: GoalPriorities | null = null, stopAfterFall = false): EvaluationSettings {
+    return { brainHz: this.brainHz, phaseClockHz: this.phaseClockHz, antiScoot: this.antiScoot,
+      worldGrip: this.worldGrip, footGrip: this.footGrip, episodeSeconds,
+      priorities: priorities ? { ...priorities } : null, stopAfterFall,
+      ...(this.legacyLanding ? { legacyLanding: true } : {}) };
+  }
+
+  applyEvaluation(settings: EvaluationSettings): void {
+    this.setBrainHz(settings.brainHz);
+    this.setPhaseClockHz(settings.phaseClockHz);
+    this.setAntiScoot(settings.antiScoot);
+    this.setWorldGrip(settings.worldGrip);
+    this.setFootGrip(settings.footGrip);
+    this.legacyLanding = settings.legacyLanding === true;
+  }
+
+  beginSoloEpisodeWatch(episodeSeconds = EPISODE_SECONDS, priorities: GoalPriorities | null = null, stopAfterFall = false): void {
     if (!this.creature || !this.design) return;
     const markers = activeCourseMarkers(this.environment);
     resetLaunchPadCooldown(this.launchCooldownFor(this.creature));
+    this.lastEpisodeMetrics = null;
     this.soloWatch = {
+      priorities,
+      stopAfterFall,
       design: cloneDesign(this.design),
       task: this.task,
       startX: avgJointX(this.creature),
@@ -1732,7 +1794,15 @@ export class Simulation {
     const obstacles = this.snapshotObstacles();
     const tower = this.envTower?.visuals ?? [];
     const surfaces = tower.length > 0 ? [...obstacles, ...tower] : obstacles;
-    const common = { timeSec, phaseClockHz, world: this.world, surfaces };
+    const common = {
+      timeSec,
+      phaseClockHz,
+      world: this.world,
+      surfaces,
+      scoreRegions: isFeatureEnabled('scoreRegions')
+        ? (this.environment.regions ?? [])
+        : [],
+    };
     if (this.roughCourse?.design) {
       return { terrain: this.roughCourse.design, ...common };
     }
@@ -1816,7 +1886,7 @@ export class Simulation {
     }
     // Infer raycast pack from brain input size when playing a saved genome.
     if (
-      shape.inputCount === RAYCAST_OBS_COUNT &&
+      isRaycastObservationCount(shape.inputCount) &&
       isFeatureEnabled('raycastObservations')
     ) {
       this.raycastObservations = true;
@@ -1916,7 +1986,6 @@ export class Simulation {
 
     this.design = slots[0].design;
     this.driveMode = 'disco';
-    this.discoDriveProvider = null;
     this.time = 0;
     this.accumulator = 0;
     this.running = true;
@@ -2058,7 +2127,7 @@ export class Simulation {
     for (let i = 0; i < 2; i++) {
       const entry = entries[i];
       const creature = this.spawnCreatureWithGrip(entry.design, {
-        x: offsets[i],
+        x: spawn.x + offsets[i],
         y: spawn.y,
       });
       this.cohort.push({
@@ -2096,7 +2165,6 @@ export class Simulation {
 
     this.design = a.design;
     this.driveMode = 'brain';
-    this.discoDriveProvider = null;
     this.time = 0;
     this.accumulator = 0;
     this.running = true;
@@ -2229,7 +2297,6 @@ export class Simulation {
 
     this.design = a.design;
     this.driveMode = 'brain';
-    this.discoDriveProvider = null;
     this.time = 0;
     this.accumulator = 0;
     this.running = true;
@@ -2384,7 +2451,6 @@ export class Simulation {
     this.syncEnvironmentGeometry();
     this.design = design;
     this.driveMode = 'brain';
-    this.discoDriveProvider = null;
     this.running = true;
     this.pinBoxingControllerRate();
 
@@ -2529,7 +2595,6 @@ export class Simulation {
 
     this.design = a.design;
     this.driveMode = 'brain';
-    this.discoDriveProvider = null;
     this.time = 0;
     this.accumulator = 0;
     this.running = true;
@@ -2712,7 +2777,7 @@ export class Simulation {
     for (let i = 0; i < 2; i++) {
       const entry = entries[i]!;
       const creature = this.spawnCreatureWithGrip(entry.design, {
-        x: offsets[i],
+        x: spawn.x + offsets[i],
         y: spawn.y,
       });
       this.cohort.push({
@@ -2872,7 +2937,6 @@ export class Simulation {
     this.syncEnvironmentGeometry();
     this.design = design;
     this.driveMode = 'brain';
-    this.discoDriveProvider = null;
     this.running = true;
     this.pinBoxingControllerRate();
 
@@ -2986,9 +3050,10 @@ export class Simulation {
       isFeatureEnabled('structuralMorphEvolve');
     const messyBodies =
       !!options.messyBodies && isFeatureEnabled('trainExperiences');
-    const raycastOn = raycastObsEnabled(!!options.raycastObservations);
+    const raycastOn = raycastObsEnabled(options.raycastObservations ?? true);
     this.raycastObservations = raycastOn;
-    const obsInputs = locoObsInputCount(raycastOn);
+    const recordedSeed = options.seedGenome?.replay;
+    const obsInputs = recordedSeed?.shape.inputCount ?? locoObsInputCount(raycastOn);
 
     let maxMuscleChannels = countBrainActuatorChannels(design.muscles);
     let shape: NetworkShape;
@@ -3000,6 +3065,7 @@ export class Simulation {
       shape = shapeForDesign(design, { raycast: raycastOn });
       maxMuscleChannels = countBrainActuatorChannels(design.muscles);
     }
+    if (recordedSeed) shape = makeShape(shape.outputCount, obsInputs, recordedSeed.shape.hiddenCount);
 
     const mutOpts = {
       mutationSigma: breed.mutationSigma,
@@ -3015,11 +3081,13 @@ export class Simulation {
         seed.shape.outputCount !== shape.outputCount ||
         seed.weights.length !== shape.weightCount
       ) {
-        const transplanted = transplantWeights(
-          seed.shape,
-          seed.weights,
-          shape,
-        );
+        const muscles = countBrainActuatorChannels(design.muscles);
+        const transplanted = structuralMorphEvolve && seed.shape.outputCount === Math.max(1, countDesignActuatorChannels(design, includeWheelActuators()))
+          ? transplantWeightsMapped(seed.shape, seed.weights, shape,
+              Array.from({ length: shape.inputCount }, (_, i) => i),
+              Array.from({ length: shape.outputCount }, (_, i) =>
+                i < muscles ? i : i >= maxMuscleChannels ? muscles + i - maxMuscleChannels : undefined))
+          : transplantWeights(seed.shape, seed.weights, shape);
         if (!transplanted) {
           throw new Error(
             'Seed genome shape mismatch — continue training requires a compatible actuator/obs layout.',
@@ -3047,6 +3115,7 @@ export class Simulation {
       population.push({
         weights: elite,
         fitness: 0,
+        replay: recordedSeed,
         morph: seedMorph ? cloneMorphGenes(seedMorph) : undefined,
         topology: seedTopology ? cloneTopology(seedTopology) : undefined,
       });
@@ -3160,10 +3229,11 @@ export class Simulation {
       stopRequested: false,
       status: 'Starting…',
       breed,
-      priorities: options.priorities ?? { ...DEFAULT_GOAL_PRIORITIES },
+      priorities: options.priorities === undefined ? { ...DEFAULT_GOAL_PRIORITIES } : options.priorities,
       morphEvolve,
       structuralMorphEvolve,
       maxMuscleChannels,
+      trainingSource: options.trainingSource,
       messyBodies,
       onProgress: options.onProgress,
       onFinished: options.onFinished,
@@ -3201,6 +3271,7 @@ export class Simulation {
     const duration = Number.isFinite(seconds) ? Math.max(1, seconds) : seconds;
     if (this.live) {
       this.live.episodeDuration = duration;
+      for (const member of this.cohort) member.rollout?.setEpisodeSeconds(duration);
       if (this.live.baseEpisodeSeconds !== undefined) {
         this.live.baseEpisodeSeconds = duration;
       }
@@ -3248,6 +3319,8 @@ export class Simulation {
               weights: cloneWeights(best.weights),
               fitness: best.fitness,
               morph: best.morph ? cloneMorphGenes(best.morph) : undefined,
+              topology: best.topology ? cloneTopology(best.topology) : undefined,
+              replay: best.replay,
             },
           }
         : null;
@@ -3354,9 +3427,10 @@ export class Simulation {
     const simDt = frameDt * scale;
     this.accumulator += Math.min(simDt, maxSteps * FIXED_DT);
     let steps = 0;
-    while (this.accumulator >= FIXED_DT && steps < maxSteps) {
-      this.physicsStep(FIXED_DT);
+    while (this.running && this.accumulator >= FIXED_DT && steps < maxSteps) {
       this.accumulator -= FIXED_DT;
+      this.physicsStep(FIXED_DT);
+      this.onFixedStep?.();
       steps++;
     }
     // Sub-frame remainder only — A5 must never see multi-tick debt.
@@ -3418,6 +3492,15 @@ export class Simulation {
 
     if (!this.creature) return;
 
+    if (this.soloWatch?.fell) {
+      resetCreatureForces(this.creature);
+      syncCreatureSoftCcd(this.creature);
+      this.world.timestep = dt;
+      this.world.step();
+      this.time += dt;
+      this.tickSoloWatch(dt);
+      return;
+    }
     if (this.driveMode === 'brain') {
       this.tickBrainSingle(dt);
     }
@@ -3528,111 +3611,67 @@ export class Simulation {
     }
   }
 
+  private advanceEpisode(
+    state: Pick<CohortMember, 'startX' | 'fallTime' | 'fell' | 'landed' | 'footLifts' | 'planted' |
+      'peakHeight' | 'airTime' | 'airHeightIntegral' | 'impactSpeed' | 'airborneTravel' | 'prevAvgX' |
+      'uprightSum' | 'uprightSteps' | 'peakSpeed' | 'peakDistance' | 'regionAccum' | 'courseAccum'>,
+    creature: SpawnedCreature, episodeT: number, dt: number,
+  ): void {
+    const ctx = this.observationContext();
+    if (!state.fell) {
+      const fall = updateFallState(creature, state.fallTime, dt, ctx.terrain, ctx.surfaces);
+      state.fallTime = fall.fallTime;
+      state.fell = fall.fell;
+    }
+    state.peakDistance = Math.max(state.peakDistance, avgJointX(creature) - state.startX);
+    if (!state.fell && !state.landed) {
+      state.footLifts += updateFootLiftState(creature, state.planted, ctx.terrain, ctx.surfaces);
+      state.uprightSum += instantUprightQuality(creature, ctx);
+      state.uprightSteps++;
+      state.peakSpeed = Math.max(state.peakSpeed, avgJointVelX(creature));
+    }
+    const track = updateJumpFlightTrackers(creature, dt, state.peakHeight, state.airTime,
+      state.airHeightIntegral, 0.55, state.impactSpeed, state.airborneTravel, state.prevAvgX, ctx);
+    state.peakHeight = track.peakHeight;
+    state.airTime = track.airTime;
+    state.airHeightIntegral = track.airHeightIntegral;
+    state.impactSpeed = track.impactSpeed;
+    state.airborneTravel = track.airborneTravel;
+    state.prevAvgX = track.avgX;
+    state.regionAccum = updateScoreRegionAccum(creature, activeScoreRegions(this.environment), dt,
+      state.regionAccum, state.airTime, this.world, this.legacyLanding);
+    state.courseAccum = updateCourseMarkerAccum(creature, activeCourseMarkers(this.environment),
+      episodeT, state.courseAccum);
+    state.landed = shouldEndEpisodeOnLanding(state.regionAccum, state.courseAccum);
+  }
+
+  private evaluatedMetrics(task: TaskId, creature: SpawnedCreature, state: Pick<CohortMember,
+    'startX' | 'fell' | 'footLifts' | 'peakHeight' | 'airTime' | 'airHeightIntegral' | 'uprightSum' |
+    'uprightSteps' | 'regionAccum' | 'courseAccum' | 'peakSpeed' | 'peakDistance' | 'impactSpeed' | 'airborneTravel'>,
+    time: number, priorities: GoalPriorities | null): TaskEpisodeMetrics {
+    const upright = state.uprightSteps ? state.uprightSum / state.uprightSteps : 1;
+    const meanAirHeight = state.airTime > 1e-6 ? state.airHeightIntegral / state.airTime : 0;
+    const metrics = scoreTaskPerformance(task, creature, state.startX, state.fell, state.footLifts,
+      state.peakHeight, state.airTime, upright, meanAirHeight, state.regionAccum, state.courseAccum,
+      state.peakSpeed, time, state.peakDistance, state.impactSpeed, state.airborneTravel,
+      taskScoreContextForEnvironment(this.environment, state.startX));
+    metrics.rawFitness = metrics.fitness;
+    if (priorities) metrics.fitness = applyGoalPriorities(metrics.rawFitness, { ...metrics, priorities, task });
+    return metrics;
+  }
+
   private tickSoloWatch(dt: number): void {
     const watch = this.soloWatch;
     if (!watch || !this.creature || this.driveMode !== 'brain') return;
-    const terrain = this.activeTerrain();
-    const regions = activeScoreRegions(this.environment);
-    const markers = activeCourseMarkers(this.environment);
-
-    if (!watch.fell) {
-      const fall = updateFallState(
-        this.creature,
-        watch.fallTime,
-        dt,
-        terrain,
-        this.observationContext().surfaces,
-      );
-      watch.fallTime = fall.fallTime;
-      if (fall.fell) watch.fell = true;
-    }
-    watch.peakDistance = Math.max(
-      watch.peakDistance,
-      avgJointX(this.creature) - watch.startX,
-    );
-    // Freeze posture / lift accounting after a fall so thrash doesn't erase quality.
-    if (!watch.fell) {
-      watch.footLifts += updateFootLiftState(
-        this.creature,
-        watch.planted,
-        terrain,
-        this.observationContext().surfaces,
-      );
-      watch.uprightSum += instantUprightQuality(
-        this.creature,
-        this.observationContext(),
-      );
-      watch.uprightSteps++;
-      watch.peakSpeed = Math.max(watch.peakSpeed, avgJointVelX(this.creature));
-    }
-    const track = updateJumpFlightTrackers(
-      this.creature,
-      dt,
-      watch.peakHeight,
-      watch.airTime,
-      watch.airHeightIntegral,
-      0.55,
-      watch.impactSpeed,
-      watch.airborneTravel,
-      watch.prevAvgX,
-      this.observationContext(),
-    );
-    watch.peakHeight = track.peakHeight;
-    watch.airTime = track.airTime;
-    watch.airHeightIntegral = track.airHeightIntegral;
-    watch.impactSpeed = track.impactSpeed;
-    watch.airborneTravel = track.airborneTravel;
-    watch.prevAvgX = track.avgX;
-    watch.regionAccum = updateScoreRegionAccum(
-      this.creature,
-      regions,
-      dt,
-      watch.regionAccum,
-      watch.airTime,
-    );
-    if (shouldEndEpisodeOnLanding(watch.regionAccum)) {
-      watch.landed = true;
-    }
-    watch.courseAccum = updateCourseMarkerAccum(
-      this.creature,
-      markers,
-      watch.episodeT + dt,
-      watch.courseAccum,
-    );
     watch.episodeT += dt;
-
-    if (!watch.landed && watch.episodeT < watch.episodeDuration) return;
-
-    const uprightMean =
-      watch.uprightSteps > 0 ? watch.uprightSum / watch.uprightSteps : 1;
-    const metrics = scoreTaskPerformance(
-      watch.task,
-      this.creature,
-      watch.startX,
-      watch.fell,
-      watch.footLifts,
-      watch.peakHeight,
-      watch.airTime,
-      uprightMean,
-      track.meanAirHeight,
-      watch.regionAccum,
-      watch.courseAccum,
-      watch.peakSpeed,
-      watch.episodeT,
-      watch.peakDistance,
-      watch.impactSpeed,
-      watch.airborneTravel,
-    );
-    const snap: EpisodeCompleteSnapshot = {
-      task: watch.task,
-      metrics,
-      design: watch.design,
-      episodeSeconds: watch.episodeDuration,
-      context: 'replay',
-    };
+    this.advanceEpisode(watch, this.creature, watch.episodeT, dt);
+    if (!watch.landed && !(watch.stopAfterFall && watch.fell) && watch.episodeT < watch.episodeDuration) return;
+    const metrics = this.evaluatedMetrics(watch.task, this.creature, watch, watch.episodeT, watch.priorities);
+    metrics.termination = watch.landed ? 'Landing' : watch.stopAfterFall && watch.fell ? 'Fall' : 'Time limit';
     this.lastEpisodeMetrics = metrics;
     this.soloWatch = null;
-    this.onEpisodeComplete?.(snap);
+    this.onEpisodeComplete?.({ task: watch.task, metrics, design: watch.design,
+      episodeSeconds: watch.episodeDuration, context: 'replay' });
   }
 
   private physicsStepMultiDisco(dt: number): void {
@@ -3796,7 +3835,7 @@ export class Simulation {
       this.boxing.tkoAttacker,
       points,
     );
-    const earlyStop = stop.reason === 'tko' || stop.reason === 'count-out';
+    const earlyStop = boxingBoutStopped(this.boxing.clocks, this.boxing.tkoAttacker);
 
     const progress = this.boxingSnapshot();
     // ~4 Hz HUD refresh (same cadence as live evolve) — every-step React
@@ -4002,6 +4041,7 @@ export class Simulation {
     const live = this.boxingLive;
 
     for (const pair of live.pairs) {
+      if (pair.stop) continue;
       this.tickBoxingPairMember(
         pair.trainee,
         pair.sparring,
@@ -4050,6 +4090,7 @@ export class Simulation {
 
     const terrain = this.activeTerrain();
     for (const pair of live.pairs) {
+      if (pair.stop) continue;
       const events = detectBoxingHits(
         this.world,
         pair.probes,
@@ -4058,32 +4099,24 @@ export class Simulation {
       );
       pair.score.fighters[0].attempts = pair.hitTracker.attempts[0];
       pair.score.fighters[1].attempts = pair.hitTracker.attempts[1];
-      if (!pair.stop) {
-        const tko = this.applyBoxingHitsAndClocks(
-          events,
-          pair.clocks,
-          pair.score,
-          pair.trainee.creature,
-          pair.sparring.creature,
-          dt,
-          null,
-        );
-        const points = pair.score.fighters.map((f) => f.points) as [
-          number,
-          number,
-        ];
-        const stop = resolveBoxingStop(pair.clocks, tko, points);
-        if (stop.reason === 'tko' || stop.reason === 'count-out') {
-          pair.stop = stop;
-        }
-      } else {
-        for (let i = 0; i < 2; i++) {
-          const creature = i === 0 ? pair.trainee.creature : pair.sparring.creature;
-          const stance = measureBoxingStance(creature, terrain);
-          pair.clocks[i]!.upright = stance.upright;
-          pair.clocks[i]!.fallen = stance.fallen;
-        }
+      const tko = this.applyBoxingHitsAndClocks(
+        events,
+        pair.clocks,
+        pair.score,
+        pair.trainee.creature,
+        pair.sparring.creature,
+        dt,
+        null,
+      );
+      const points = pair.score.fighters.map((f) => f.points) as [
+        number,
+        number,
+      ];
+      const stop = resolveBoxingStop(pair.clocks, tko, points);
+      if (boxingBoutStopped(pair.clocks, tko)) {
+        pair.stop = stop;
       }
+
       updateBoxingBehaviorMetrics(
         pair.behavior,
         pair.trainee.creature,
@@ -4989,16 +5022,18 @@ export class Simulation {
         dt,
         member.regionAccum,
         member.airTime,
+        this.world,
+        this.legacyLanding,
       );
-      if (shouldEndEpisodeOnLanding(member.regionAccum)) {
-        member.landed = true;
-      }
       member.courseAccum = updateCourseMarkerAccum(
         member.creature,
         markers,
         this.h2h.episodeT,
         member.courseAccum,
       );
+      if (shouldEndEpisodeOnLanding(member.regionAccum, member.courseAccum)) {
+        member.landed = true;
+      }
     }
 
     this.h2h.onProgress?.(this.h2h.episodeT, this.h2h.episodeDuration, {
@@ -5044,6 +5079,7 @@ export class Simulation {
         member.peakDistance,
         member.impactSpeed,
         member.airborneTravel,
+        taskScoreContextForEnvironment(this.environment, member.startX),
       );
       fitness[i] = result.fitness;
       metrics[i] = result;
@@ -5051,8 +5087,8 @@ export class Simulation {
 
     this.h2h.totalFitness[0] += fitness[0];
     this.h2h.totalFitness[1] += fitness[1];
-    if (fitness[0] > fitness[1]) this.h2h.heatWins[0] += 1;
-    else if (fitness[1] > fitness[0]) this.h2h.heatWins[1] += 1;
+    const heatWinner = raceWinner(fitness);
+    if (heatWinner !== null) this.h2h.heatWins[heatWinner] += 1;
 
     if (this.h2h.roundIndex < this.h2h.roundCount) {
       this.beginNextHeadToHeadHeat();
@@ -5062,6 +5098,7 @@ export class Simulation {
     const onFinished = this.h2h.onFinished;
     const episodeDuration = this.h2h.episodeDuration;
     const finished: HeadToHeadResult = {
+      winner: raceWinner(this.h2h.totalFitness),
       fitness: this.h2h.totalFitness,
       metrics,
       roundCount: this.h2h.roundCount,
@@ -5082,170 +5119,22 @@ export class Simulation {
   }
 
   private physicsStepCohort(dt: number): void {
-    if (!this.world || !this.live) return;
-
-    for (const member of this.cohort) {
-      // Freeze actuators after fall/landing so post-settle thrash cannot erase progress.
-      if (member.fell || member.landed) {
-        resetCreatureForces(member.creature);
-        continue;
-      }
-      this.tickBrainMember(member, this.live.shape, dt);
-      const memberDesign = member.memberDesign ?? this.live.design;
-      const channelDrives =
-        this.live.structuralMorphEvolve
-          ? remapPaddedActuatorDrives(
-              memberDesign,
-              member.brainDrives,
-              this.live.maxMuscleChannels,
-              includeWheelActuators(),
-            )
-          : member.brainDrives;
-      const muscleDrives = expandChannelDrives(
-        memberDesign.muscles,
-        channelDrives,
-      );
-      resetCreatureForces(member.creature);
-      applyMuscleForces(
-        member.creature.muscles,
-        muscleDrives,
-        member.muscleVisual,
-      );
-      applyExtraForces(member.creature, memberDesign, channelDrives, {
-        skipAero: isLaunchBoosting(this.launchCooldownFor(member.creature)),
-      });
-
-      const fall = updateFallState(
-        member.creature,
-        member.fallTime,
-        dt,
-        this.activeTerrain(),
-        this.observationContext().surfaces,
-      );
-      member.fallTime = fall.fallTime;
-      if (fall.fell) member.fell = true;
-    }
-
-    for (const member of this.cohort) {
-      syncCreatureSoftCcd(member.creature);
-    }
-    this.world.timestep = dt;
-    this.world.step();
+    const live = this.live;
+    if (!live) return;
     this.time += dt;
-    this.live.episodeT += dt;
-
-    const terrain = this.activeTerrain();
-    if (
-      !isFlightTask(this.live.task) &&
-      !isMotorTask(this.live.task) &&
-      !isRollTask(this.live.task)
-    ) {
-      for (const member of this.cohort) {
-        if (!member.fell && !member.landed) {
-          applyPlantSlideBrake(
-            member.creature,
-            terrain,
-            this.world,
-            this.activeObstacles(),
-            this.antiScoot,
-          );
-        }
-      }
-    }
+    live.episodeT += dt;
     for (const member of this.cohort) {
-      if (!member.fell && !member.landed) {
-        this.maybeApplyLaunchPads(member.creature);
-      }
+      const rollout = member.rollout!;
+      if (member.terminalMetrics) continue;
+      rollout.physicsStep(dt);
+      member.terminalMetrics = rollout.lastEpisodeMetrics ?? undefined;
+      noteStallProgress(member.stall, rollout.world!, member.creature, rollout.activeObstacles(), {
+        episodeT: live.episodeT, startX: member.startX, distance: avgJointX(member.creature) - member.startX,
+        terrain: rollout.activeTerrain(),
+      });
     }
-
-    const regions = activeScoreRegions(this.environment);
-    const markers = activeCourseMarkers(this.environment);
-    for (const member of this.cohort) {
-      const dist = avgJointX(member.creature) - member.startX;
-      member.peakDistance = Math.max(member.peakDistance, dist);
-      if (this.world) {
-        noteStallProgress(
-          member.stall,
-          this.world,
-          member.creature,
-          this.activeObstacles(),
-          {
-            episodeT: this.live!.episodeT,
-            startX: member.startX,
-            distance: dist,
-            terrain,
-          },
-        );
-      }
-      if (!member.fell && !member.landed) {
-        member.footLifts += updateFootLiftState(
-          member.creature,
-          member.planted,
-          terrain,
-          this.observationContext().surfaces,
-        );
-        member.uprightSum += instantUprightQuality(
-          member.creature,
-          this.observationContext(),
-        );
-        member.uprightSteps++;
-        member.peakSpeed = Math.max(
-          member.peakSpeed,
-          avgJointVelX(member.creature),
-        );
-      }
-      const track = updateJumpFlightTrackers(
-        member.creature,
-        dt,
-        member.peakHeight,
-        member.airTime,
-        member.airHeightIntegral,
-        0.55,
-        member.impactSpeed,
-        member.airborneTravel,
-        member.prevAvgX,
-        this.observationContext(),
-      );
-      member.peakHeight = track.peakHeight;
-      member.airTime = track.airTime;
-      member.airHeightIntegral = track.airHeightIntegral;
-      member.impactSpeed = track.impactSpeed;
-      member.airborneTravel = track.airborneTravel;
-      member.prevAvgX = track.avgX;
-      member.regionAccum = updateScoreRegionAccum(
-        member.creature,
-        regions,
-        dt,
-        member.regionAccum,
-        member.airTime,
-      );
-      if (shouldEndEpisodeOnLanding(member.regionAccum)) {
-        member.landed = true;
-      }
-      member.courseAccum = updateCourseMarkerAccum(
-        member.creature,
-        markers,
-        this.live!.episodeT,
-        member.courseAccum,
-      );
-    }
-
-    const allFell =
-      this.live.breed.stopAfterFall &&
-      this.cohort.length > 0 &&
-      this.cohort.every((m) => m.fell);
-    // End early only when landings are in play (do not change fall-only timing).
-    const allSettled =
-      this.cohort.length > 0 &&
-      this.cohort.some((m) => m.landed) &&
-      this.cohort.every((m) => m.fell || m.landed);
-
-    if (this.live.episodeT >= this.live.episodeDuration || allFell || allSettled) {
-      this.finishCurrentBatch();
-    } else if (Math.floor(this.live.episodeT * 4) !== Math.floor((this.live.episodeT - dt) * 4)) {
-      // ~4 Hz HUD refresh during the episode
-      this.emitEvolveProgress();
-    }
+    if (this.cohort.every(member => member.terminalMetrics)) this.finishCurrentBatch();
+    else if (Math.floor(live.episodeT * 4) !== Math.floor((live.episodeT - dt) * 4)) this.emitEvolveProgress();
   }
 
   private finishCurrentBatch(): void {
@@ -5253,42 +5142,20 @@ export class Simulation {
     if (!live) return;
 
     for (const member of this.cohort) {
-      const uprightMean =
-        member.uprightSteps > 0 ? member.uprightSum / member.uprightSteps : 1;
-      const meanAirHeight =
-        member.airTime > 1e-6
-          ? member.airHeightIntegral / member.airTime
-          : 0;
-      const result = scoreTaskPerformance(
-        live.task,
-        member.creature,
-        member.startX,
-        member.fell,
-        member.footLifts,
-        member.peakHeight,
-        member.airTime,
-        uprightMean,
-        meanAirHeight,
-        member.regionAccum,
-        member.courseAccum,
-        member.peakSpeed,
-        live.episodeT,
-        member.peakDistance,
-        member.impactSpeed,
-        member.airborneTravel,
-      );
-      result.fitness = applyGoalPriorities(result.fitness, {
-        distance: result.distance,
-        peakSpeed: result.peakSpeed,
-        uprightQuality: result.uprightQuality,
-        fell: result.fell,
-        priorities: live.priorities,
-        task: live.task,
-      });
+      const result = member.terminalMetrics ?? this.evaluatedMetrics(live.task, member.creature, member,
+        live.episodeT, live.priorities);
+      result.termination ??= 'Time limit';
       live.population[member.genomeIndex].fitness = result.fitness;
       if (result.fitness > live.bestOverall.fitness) {
         const g = live.population[member.genomeIndex]!;
         live.bestOverall = {
+          replay: {
+            shape: { ...member.memberShape! }, weights: new Float32Array(member.weights),
+            task: live.task, design: cloneDesign(member.memberDesign!), environment: member.rollout!.getEnvironment(),
+            trainingSource: live.trainingSource,
+            evaluation: member.rollout!.evaluationSettings(Number.isFinite(live.episodeDuration) ? live.episodeDuration : live.episodeT,
+              live.priorities, live.breed.stopAfterFall),
+          },
           weights: cloneWeights(g.weights),
           fitness: result.fitness,
           morph: g.morph ? cloneMorphGenes(g.morph) : undefined,
@@ -5301,12 +5168,13 @@ export class Simulation {
         live.genBestMorph = live.population[member.genomeIndex]?.morph
           ? cloneMorphGenes(live.population[member.genomeIndex]!.morph!)
           : undefined;
-        if (this.world) {
+        const rollout = member.rollout!;
+        if (rollout.world) {
           live.genBestStall = finalizeStallDiagnostics(
             member.stall,
-            this.world,
+            rollout.world,
             member.creature,
-            this.activeObstacles(),
+            rollout.activeObstacles(),
             {
               episodeT: live.episodeT,
               startX: member.startX,
@@ -5473,44 +5341,27 @@ export class Simulation {
       const genome = live.population[genomeIndex]!;
       const topo = genome.topology ?? live.design;
       let memberDesign = applyMorphToDesign(topo, genome.morph);
-      if (live.messyBodies) {
+      if (genome.replay && live.generation === 0 && genomeIndex === 0) {
+        memberDesign = cloneDesign(genome.replay.design);
+      } else if (live.messyBodies) {
         memberDesign = applyMessyBodyJitter(memberDesign, live.rng);
       }
-      const creature = this.spawnCreatureWithGrip(
-        memberDesign,
-        resolveSpawn(this.environment),
-      );
-      const markers = activeCourseMarkers(this.environment);
-      this.cohort.push({
-        creature,
-        genomeIndex,
-        weights: genome.weights,
-        brainDrives: new Array(live.shape.outputCount).fill(0),
-        brainAccumulator: 0,
-        lastObs: new Float32Array(live.shape.inputCount),
-        lastHidden: new Float32Array(live.shape.hiddenCount),
-        startX: avgJointX(creature),
-        fallTime: 0,
-        fell: false,
-        landed: false,
-        footLifts: 0,
-        planted: createFootLiftState(creature.joints.length),
-        muscleVisual: [],
-        peakHeight: 0,
-        airTime: 0,
-        airHeightIntegral: 0,
-        impactSpeed: 0,
-        airborneTravel: 0,
-        prevAvgX: avgJointX(creature),
-        uprightSum: 0,
-        uprightSteps: 0,
-        peakSpeed: 0,
-        peakDistance: 0,
-        regionAccum: emptyScoreRegionAccum(),
-        courseAccum: emptyCourseMarkerAccum(markers),
-        stall: createStallTracker(),
-        memberDesign,
-      });
+      const policy = compactActuatorPolicy(memberDesign, live.shape, genome.weights,
+        live.structuralMorphEvolve ? live.maxMuscleChannels : undefined);
+      const rollout = new Simulation();
+      try {
+        rollout.playRecordedEpisode({ ...policy, design: memberDesign, environment: this.environment, task: live.task,
+          evaluation: this.evaluationSettings(live.episodeDuration, live.priorities, live.breed.stopAfterFall) });
+        this.cohort.push(Object.assign(rollout.soloWatch!, {
+          rollout, creature: rollout.creature!, genomeIndex, weights: policy.weights, memberShape: policy.shape,
+          brainDrives: rollout.brainDrives, brainAccumulator: 0, lastObs: rollout.lastSoloObs,
+          lastHidden: rollout.lastSoloHidden, muscleVisual: rollout.muscleVisual, stall: createStallTracker(), memberDesign,
+        }));
+      } catch (error) {
+        rollout.dispose();
+        this.clearCohort();
+        throw error;
+      }
     }
 
     live.episodeT = 0;
@@ -5521,26 +5372,18 @@ export class Simulation {
   }
 
   private clearCohort(): void {
-    if (!this.world) {
-      this.cohort = [];
-      return;
-    }
     for (const member of this.cohort) {
-      destroyCreature(this.world, member.creature);
+      if (member.rollout) member.rollout.dispose();
+      else if (this.world) destroyCreature(this.world, member.creature);
     }
     this.cohort = [];
   }
 
   private tickBrainSingle(dt: number): void {
     if (!this.creature || !this.brainShape || !this.brainWeights) return;
-    // Boxing / joust packs need an opponent — never fill loco-only obs into a
-    // combat-sized brain (that looks like “still the Run task” with no partner).
-    if (
-      this.brainShape.inputCount === BOXING_OBS_COUNT ||
-      this.brainShape.inputCount === JOUST_OBS_COUNT
-    ) {
-      return;
-    }
+    // Boxing and dance share an input width. The task determines the sensory contract.
+    if (this.task === 'boxing' || this.task === 'jousting') return;
+    if (this.task === 'dance' && this.brainShape.inputCount !== DANCE_OBS_COUNT) return;
     if (this.hidBuf.length < this.brainShape.hiddenCount) {
       this.hidBuf = new Float32Array(this.brainShape.hiddenCount);
     }
@@ -5554,7 +5397,7 @@ export class Simulation {
     this.brainAccumulator += dt;
     while (this.brainAccumulator >= brainDt) {
       this.brainAccumulator -= brainDt;
-      if (this.brainShape.inputCount === DANCE_OBS_COUNT) {
+      if (this.task === 'dance') {
         if (this.obsBuf.length < DANCE_OBS_COUNT) {
           this.obsBuf = new Float32Array(DANCE_OBS_COUNT);
         }
@@ -5569,7 +5412,7 @@ export class Simulation {
         );
       } else if (
         this.raycastObservations ||
-        this.brainShape.inputCount === RAYCAST_OBS_COUNT
+        isRaycastObservationCount(this.brainShape.inputCount)
       ) {
         if (this.obsBuf.length < RAYCAST_OBS_COUNT) {
           this.obsBuf = new Float32Array(RAYCAST_OBS_COUNT);
@@ -5666,7 +5509,7 @@ export class Simulation {
       member.brainAccumulator -= brainDt;
       if (
         this.raycastObservations ||
-        shape.inputCount === RAYCAST_OBS_COUNT
+        isRaycastObservationCount(shape.inputCount)
       ) {
         if (this.obsBuf.length < RAYCAST_OBS_COUNT) {
           this.obsBuf = new Float32Array(RAYCAST_OBS_COUNT);
@@ -5743,7 +5586,7 @@ export class Simulation {
       );
       const member = this.cohort[focus];
       return {
-        shape: this.live.shape,
+        shape: member.memberShape ?? this.live.shape,
         weights: member.weights,
         inputs: member.lastObs,
         outputs: Float32Array.from(member.brainDrives),
@@ -5920,6 +5763,7 @@ export class Simulation {
       member.peakDistance,
       member.impactSpeed,
       member.airborneTravel,
+      taskScoreContextForEnvironment(this.environment, member.startX),
     );
     return {
       distance: scored.distance,
@@ -5962,6 +5806,7 @@ export class Simulation {
       watch.peakDistance,
       watch.impactSpeed,
       watch.airborneTravel,
+      taskScoreContextForEnvironment(this.environment, watch.startX),
     );
     return {
       distance: scored.distance,

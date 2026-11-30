@@ -14,20 +14,20 @@ You design a creature, pick a challenge, and let many “brains” try the cours
 | --- | --- |
 | **Tutorial** | Guided tour + quick start |
 | **Build** | Draw or load a body |
-| Strip above the canvas | Pick **Skill**, **Goal**, and **Environment** |
+| **Change setup** above the canvas | Pick **Skill**, **Goal**, and **Environment** |
 | **Train** | Evolve, watch, play best, save trained |
 | **Combat** | Race, boxing, or joust from the dock under the canvas |
 | **Course** | Build custom practice courses (optional at first) |
 | **Library** | Browse **Bodies**, **Trained**, and **Public creations**. **Back to sandbox** returns to your last mode |
 | **Trophies** | See secret goals you’ve unlocked |
-| Header | **Hover help** and **Immersive** |
+| Header | **Hover help** and **Immersive**. On phones, **More** also opens Library, Tutorial, Combat, and Trophies. |
 
 ## Your first win (about 5 minutes)
 
-1. The sandbox already has **Walk**, **Run**, **Flat Ground**, and a **Floppy Chain** loaded.
-2. Open **Build** if you want to tweak that body, or pick another preset.
-3. Open **Train** and press **Evolve**.
-4. Let a few rounds finish. Press **Play best** to watch the winner alone.
+1. The sandbox starts with **Walk**, **Run**, **Flat Ground**, and an empty body.
+2. Open **Build**. Choose **Draw a body**, place joints, connect them with bones, and add a muscle between two bones. **Try Pipit** opens a trained walker. **Inspector** holds your saved bodies and imports.
+3. Open **Train** and press **Evolve fresh**.
+4. Let a few rounds finish. Press **Stop**, wait for the current batch, then press **Play best** to watch the winner.
 5. Press **Save trained** if you like it. Name the body first.
 
 That’s a full loop: body → goal → train → enjoy.
@@ -38,7 +38,7 @@ That’s a full loop: body → goal → train → enjoy.
 - Add at least one **muscle** (and mark **feet** if the goal cares about stepping).
 - Start small. A sturdy hopper or walker trains faster than a masterpiece with twenty muscles.
 - Use **Physics settle** in the builder to see how the body rests before you train.
-- **Save body** in the Build dock stores the body in your library; **Library** is where you browse everything later.
+- **Save body** in the Build inspector stores the body in your library.
 
 ## Training tips
 
@@ -64,14 +64,14 @@ All optional; defaults work. When you want to steer a run:
 - Train the same walker on **rough** or obstacle courses.
 - Build a **hopper**, switch Goal to Jump, and chase height.
 - Open **Course**, drop a few boxes, save the course, then train against it.
-- Load **Disco** on the Skill strip — the Train tab becomes Disco. Pick a track, and mess with band → muscle routing (chaos is allowed).
-- Leave Train running while you check **Trophies** — secrets unlock as you experiment.
+- Select **Disco** in **Change setup**. The Train tab becomes Disco. Pick a track and experiment with band-to-muscle routing.
+- Open **Trophies** to see discoveries. Training pauses while you browse and resumes when you return to Train.
 - Save two trained creatures and try **Combat**.
 - Mark gloves / targets and spar in **Boxing**, or a lance and charge in **Jousting**.
 
 ## If something feels stuck
 
-- Empty design? Load a preset or place joints in the builder first.
+- Empty design? Draw a body or load a saved body in Build first.
 - Evolve greyed out? Need muscles (or wheels) on the body.
 - Creature pancakes? Add cross-bracing (triangles / solid struts).
 - Lost your best brain? Check **Library → Trained**, or Save trained after a good run.

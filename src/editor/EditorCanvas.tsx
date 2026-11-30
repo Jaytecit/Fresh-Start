@@ -1,4 +1,5 @@
 import { useEffect, useRef, type MutableRefObject } from 'react';
+import { observeEditorPaint } from './observeEditorPaint';
 import {
   bodyPartHandles,
   hitBodyPartHandle,
@@ -38,6 +39,7 @@ import {
   moveJoint,
 } from './editOps';
 import { snapToGrid } from './grid';
+import { EditorSurface, type EditPointer } from './EditorSurface';
 import {
   jointsSelection,
   selectedJointIds,
@@ -184,6 +186,8 @@ export function EditorCanvas({
   viewportInsetBottom = 0,
 }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const repaint = useRef<() => void>(() => {});
+  useEffect(() => repaint.current(), [design, tool, selection, snapEnabled, clothDraftJointIds, viewportInsetBottom]);
   const localCamRef = useRef<Camera>(createCamera());
   const camRef = cameraRef ?? localCamRef;
   const linkDragRef = useRef<DragLink | null>(null);
@@ -232,7 +236,6 @@ export function EditorCanvas({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    let raf = 0;
     let bufW = 0;
     let bufH = 0;
     const paint = () => {
@@ -344,13 +347,13 @@ export function EditorCanvas({
           ctx.stroke();
         }
       }
-      raf = requestAnimationFrame(paint);
     };
-    raf = requestAnimationFrame(paint);
-    return () => cancelAnimationFrame(raf);
+    const observer = observeEditorPaint(canvas, paint);
+    repaint.current = observer.request;
+    return () => { observer.disconnect(); repaint.current = () => {}; };
   }, []);
 
-  const clientToLocal = (e: React.PointerEvent) => {
+  const clientToLocal = (e: EditPointer) => {
     const canvas = canvasRef.current!;
     const rect = canvas.getBoundingClientRect();
     return { x: e.clientX - rect.left, y: e.clientY - rect.top, w: rect.width, h: rect.height };
@@ -506,9 +509,7 @@ export function EditorCanvas({
     };
   };
 
-  const onPointerDown = (e: React.PointerEvent) => {
-    const canvas = canvasRef.current!;
-    canvas.setPointerCapture(e.pointerId);
+  const onPointerDown = (e: EditPointer) => {
 
     // Pan: middle mouse or Alt + left drag (right-click is reserved for delete).
     if (e.button === 1 || (e.button === 0 && e.altKey)) {
@@ -718,7 +719,7 @@ export function EditorCanvas({
     }
   };
 
-  const onPointerMove = (e: React.PointerEvent) => {
+  const onPointerMove = (e: EditPointer) => {
     if (panRef.current.active) {
       const dx = e.clientX - panRef.current.lastX;
       const dy = e.clientY - panRef.current.lastY;
@@ -845,7 +846,7 @@ export function EditorCanvas({
     }
   };
 
-  const onPointerUp = (e: React.PointerEvent) => {
+  const onPointerUp = (e: EditPointer) => {
     if (panRef.current.active) {
       panRef.current.active = false;
       return;
@@ -1011,15 +1012,13 @@ export function EditorCanvas({
   }, []);
 
   return (
-    <canvas
-      ref={canvasRef}
-      className="viewport-canvas"
-      onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={onPointerUp}
-      onPointerCancel={onPointerUp}
-      onContextMenu={(e) => e.preventDefault()}
-    />
+    <EditorSurface label="Body editor" canvas={canvasRef} camera={camRef} grid={.5}
+      minZoom={CREATURE_CAM_ZOOM_MIN} maxZoom={120} twoStep={tool === 'bone' || tool === 'muscle'}
+      down={onPointerDown} move={onPointerMove} up={onPointerUp} cancel={() => {
+        jointDragRef.current = null; partDragRef.current = null; selXformRef.current = null;
+        linkDragRef.current = null; marqueeRef.current = null; panRef.current.active = false;
+        designRef.current = design;
+      }}/>
   );
 }
 

@@ -43,6 +43,8 @@ export interface JoustPassState {
   aftermathUprightSum: [number, number];
   aftermathUprightSteps: [number, number];
   peakKnockback: [number, number];
+  contact: [{ x: number; upright: number } | null, { x: number; upright: number } | null];
+  uprightLoss: [number, number];
   knockdown: [boolean, boolean];
 }
 
@@ -59,6 +61,8 @@ export function createJoustPassState(): JoustPassState {
     aftermathUprightSum: [0, 0],
     aftermathUprightSteps: [0, 0],
     peakKnockback: [0, 0],
+    contact: [null, null],
+    uprightLoss: [0, 0],
     knockdown: [false, false],
   };
 }
@@ -131,17 +135,19 @@ export function updateJoustPass(
     pass.aftermathUprightSum[1] += uprightB;
     pass.aftermathUprightSteps[0]++;
     pass.aftermathUprightSteps[1]++;
-    if (uprightA < 0.35) pass.knockdown[0] = true;
-    if (uprightB < 0.35) pass.knockdown[1] = true;
-    // A charges +X: knockback scored by A is how far B moved further +X.
-    pass.peakKnockback[0] = Math.max(
-      pass.peakKnockback[0],
-      b.x - pass.clashCom[1].x,
-    );
-    pass.peakKnockback[1] = Math.max(
-      pass.peakKnockback[1],
-      pass.clashCom[0].x - a.x,
-    );
+    for (const hit of newHits) {
+      pass.contact[hit.attacker] ??= hit.defender === 0 ? { x: a.x, upright: uprightA } : { x: b.x, upright: uprightB };
+    }
+    for (const owner of [0, 1] as const) {
+      const impact = pass.contact[owner];
+      if (!impact) continue;
+      const rival = owner === 0 ? 1 : 0;
+      const upright = rival === 0 ? uprightA : uprightB;
+      const advance = owner === 0 ? b.x - impact.x : impact.x - a.x;
+      pass.peakKnockback[owner] = Math.max(pass.peakKnockback[owner], advance);
+      pass.uprightLoss[owner] = Math.max(pass.uprightLoss[owner], impact.upright - upright);
+      if (impact.upright >= 0.35 && upright < 0.35) pass.knockdown[rival] = true;
+    }
     if (time - (pass.clashT ?? time) >= JOUST_AFTERMATH_SECONDS) {
       pass.phase = 'done';
       return true;

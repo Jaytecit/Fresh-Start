@@ -101,12 +101,32 @@ export function parseCatalogEntry(raw: string): CatalogEntry | null {
   };
 }
 
-/**
- * Accept either legacy raw model JSON, or `{ model, listPublic? }`.
- */
+/** Keep the newest listings across all pages, independent of Blob pathname order. */
+export async function latestCatalogEntries(
+  limit: number,
+  page: (cursor?: string) => Promise<{ blobs: { url: string }[]; hasMore: boolean; cursor?: string }>,
+  read: (url: string) => Promise<CatalogEntry | null>,
+): Promise<CatalogEntry[]> {
+  const recent: CatalogEntry[] = [];
+  let cursor: string | undefined;
+  do {
+    const next = await page(cursor);
+    for (let i = 0; i < next.blobs.length; i += 12) {
+      const entries = await Promise.all(next.blobs.slice(i, i + 12).map(blob => read(blob.url)));
+      recent.push(...entries.filter((entry): entry is CatalogEntry => entry !== null));
+      recent.sort((a, b) => b.listedAt - a.listedAt || a.id.localeCompare(b.id));
+      recent.splice(limit);
+    }
+    cursor = next.hasMore ? next.cursor : undefined;
+  } while (cursor);
+  return recent;
+}
+
+/** Accept a legacy model or a publication request with an optional retry receipt. */
 export function parseSharePostBody(raw: string): {
   modelRaw: string;
   listPublic: boolean;
+  publicationKey?: string;
 } | null {
   let parsed: unknown;
   try {
@@ -120,8 +140,9 @@ export function parseSharePostBody(raw: string): {
     !Array.isArray(parsed) &&
     'model' in (parsed as object)
   ) {
-    const wrap = parsed as { model: unknown; listPublic?: unknown };
-    if (wrap.model == null) return null;
+    const wrap = parsed as { model: unknown; listPublic?: unknown; publicationKey?: unknown };
+    if (wrap.model == null || (wrap.publicationKey !== undefined &&
+        (typeof wrap.publicationKey !== 'string' || !/^[a-f0-9]{32}$/.test(wrap.publicationKey)))) return null;
     const modelRaw =
       typeof wrap.model === 'string'
         ? wrap.model
@@ -129,6 +150,7 @@ export function parseSharePostBody(raw: string): {
     return {
       modelRaw,
       listPublic: wrap.listPublic === true,
+      ...(typeof wrap.publicationKey === 'string' ? { publicationKey: wrap.publicationKey } : {}),
     };
   }
   return { modelRaw: raw, listPublic: false };

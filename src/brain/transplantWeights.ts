@@ -126,6 +126,46 @@ export function transplantWeights(
   return out;
 }
 
+/** Transplant an MLP using explicit destination-to-source channel mappings. */
+export function transplantWeightsMapped(
+  fromShape: NetworkShape,
+  fromWeights: Float32Array,
+  toShape: NetworkShape,
+  inputMap: ReadonlyArray<number | undefined>,
+  outputMap: ReadonlyArray<number | undefined>,
+  rng?: () => number,
+): Float32Array | null {
+  if (fromWeights.length !== fromShape.weightCount || inputMap.length !== toShape.inputCount ||
+      outputMap.length !== toShape.outputCount) return null;
+  const out = randomWeights(toShape, rng ?? createRng(0xadab7e11));
+  const sharedHidden = Math.min(fromShape.hiddenCount, toShape.hiddenCount);
+  const fromW1End = fromShape.hiddenCount * fromShape.inputCount;
+  const fromB1End = fromW1End + fromShape.hiddenCount;
+  const fromW2End = fromB1End + fromShape.outputCount * fromShape.hiddenCount;
+  const toW1End = toShape.hiddenCount * toShape.inputCount;
+  const toB1End = toW1End + toShape.hiddenCount;
+  const toW2End = toB1End + toShape.outputCount * toShape.hiddenCount;
+  for (let h = 0; h < sharedHidden; h++) {
+    for (let ti = 0; ti < toShape.inputCount; ti++) {
+      const fi = inputMap[ti];
+      if (fi !== undefined && fi >= 0 && fi < fromShape.inputCount) {
+        out[h * toShape.inputCount + ti] = fromWeights[h * fromShape.inputCount + fi]!;
+      } else out[h * toShape.inputCount + ti] = 0;
+    }
+    out[toW1End + h] = fromWeights[fromW1End + h]!;
+  }
+  for (let to = 0; to < toShape.outputCount; to++) {
+    const fo = outputMap[to];
+    if (fo === undefined || fo < 0 || fo >= fromShape.outputCount) continue;
+    out.fill(0, toB1End + to * toShape.hiddenCount + sharedHidden, toB1End + (to + 1) * toShape.hiddenCount);
+    for (let h = 0; h < sharedHidden; h++) {
+      out[toB1End + to * toShape.hiddenCount + h] = fromWeights[fromB1End + fo * fromShape.hiddenCount + h]!;
+    }
+    out[toW2End + to] = fromWeights[fromW2End + fo]!;
+  }
+  return out;
+}
+
 /** Small jitter on transplanted weights so new channels are not stuck at zero grad. */
 export function jitterTransplantedWeights(
   weights: Float32Array,

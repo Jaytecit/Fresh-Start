@@ -2,30 +2,8 @@ import type { CreatureDesign } from '../creature/types';
 import { FIXED_DT } from '../physics/constants';
 import { Simulation } from '../sim/simulation';
 import { EPISODE_SECONDS } from './constants';
-import {
-  createFootLiftState,
-  instantUprightQuality,
-  updateFallState,
-  updateFootLiftState,
-  type EpisodeResult,
-} from './fitness';
-import {
-  scoreTaskPerformance,
-  updateJumpFlightTrackers,
-  type TaskEpisodeMetrics,
-} from './taskScore';
-import {
-  activeCourseMarkers,
-  emptyCourseMarkerAccum,
-  updateCourseMarkerAccum,
-} from './courseMarkers';
-import {
-  activeScoreRegions,
-  emptyScoreRegionAccum,
-  shouldEndEpisodeOnLanding,
-  updateScoreRegionAccum,
-} from './scoreRegions';
-import { avgJointVelX, avgJointX } from './observations';
+import type { EpisodeResult } from './fitness';
+import type { TaskEpisodeMetrics } from './taskScore';
 import type { NetworkShape, TaskId } from './types';
 
 export type { EpisodeResult } from './fitness';
@@ -61,107 +39,18 @@ export function evaluateTaskEpisode(
   task: TaskId,
   episodeSeconds = EPISODE_SECONDS,
 ): TaskEpisodeMetrics {
-  sim.setTask(task);
-  sim.loadDesign(design);
-  sim.setBrain(shape, weights);
-  sim.driveMode = 'brain';
-
-  const creature = sim.creature;
-  if (!creature) throw new Error('No creature after load');
-
-  const startX = avgJointX(creature);
-  let fallTime = 0;
-  let fell = false;
-  let footLifts = 0;
-  let peakHeight = 0;
-  let airTime = 0;
-  let airHeightIntegral = 0;
-  let meanAirHeight = 0;
-  let impactSpeed = 0;
-  let airborneTravel = 0;
-  let prevAvgX: number | null = startX;
-  let uprightSum = 0;
-  let uprightSteps = 0;
-  let peakSpeed = 0;
-  let peakDistance = 0;
-  let regionAccum = emptyScoreRegionAccum();
-  const regions = activeScoreRegions(sim.getEnvironment());
-  let courseAccum = emptyCourseMarkerAccum(
-    activeCourseMarkers(sim.getEnvironment()),
-  );
-  const markers = activeCourseMarkers(sim.getEnvironment());
-  const planted = createFootLiftState(creature.joints.length);
-  const steps = Math.round(episodeSeconds / FIXED_DT);
-  let episodeSimTime = 0;
-
-  for (let i = 0; i < steps; i++) {
-    sim.step(FIXED_DT);
-    episodeSimTime = (i + 1) * FIXED_DT;
-    const terrain = sim.activeTerrain();
-    peakDistance = Math.max(peakDistance, avgJointX(creature) - startX);
-    footLifts += updateFootLiftState(creature, planted, terrain);
-    uprightSum += instantUprightQuality(creature);
-    uprightSteps++;
-    peakSpeed = Math.max(peakSpeed, avgJointVelX(creature));
-    const track = updateJumpFlightTrackers(
-      creature,
-      FIXED_DT,
-      peakHeight,
-      airTime,
-      airHeightIntegral,
-      0.55,
-      impactSpeed,
-      airborneTravel,
-      prevAvgX,
-    );
-    peakHeight = track.peakHeight;
-    airTime = track.airTime;
-    airHeightIntegral = track.airHeightIntegral;
-    meanAirHeight = track.meanAirHeight;
-    impactSpeed = track.impactSpeed;
-    airborneTravel = track.airborneTravel;
-    prevAvgX = track.avgX;
-    regionAccum = updateScoreRegionAccum(
-      creature,
-      regions,
-      FIXED_DT,
-      regionAccum,
-      airTime,
-    );
-    courseAccum = updateCourseMarkerAccum(
-      creature,
-      markers,
-      episodeSimTime,
-      courseAccum,
-    );
-    if (shouldEndEpisodeOnLanding(regionAccum)) {
-      break;
+  const previousScale = sim.timeScale;
+  sim.timeScale = 1;
+  try {
+    sim.playRecordedEpisode({ task, design, shape, weights, environment: sim.getEnvironment(),
+      evaluation: sim.evaluationSettings(episodeSeconds, null, true) });
+    for (let tick = 0; tick < Math.ceil(episodeSeconds / FIXED_DT) + 2; tick++) {
+      const metrics = sim.step(FIXED_DT).lastEpisodeMetrics;
+      if (metrics) return metrics;
     }
-    const fall = updateFallState(creature, fallTime, FIXED_DT, terrain);
-    fallTime = fall.fallTime;
-    if (fall.fell) {
-      fell = true;
-      break;
-    }
+    throw new Error('Episode ended without completion metrics');
+  } finally {
+    sim.timeScale = previousScale;
+    sim.clearSoloEpisodeWatch();
   }
-
-  const uprightMean = uprightSteps > 0 ? uprightSum / uprightSteps : 1;
-  return scoreTaskPerformance(
-    task,
-    creature,
-    startX,
-    fell,
-    footLifts,
-    peakHeight,
-    airTime,
-    uprightMean,
-    meanAirHeight,
-    regionAccum,
-    courseAccum,
-    peakSpeed,
-    episodeSimTime,
-    peakDistance,
-    impactSpeed,
-    airborneTravel,
-  );
 }

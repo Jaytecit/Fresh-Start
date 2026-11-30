@@ -1,6 +1,9 @@
 /**
  * Runtime feature flags. Disabled flags hide UI and skip related spawn/eval paths.
  */
+declare const __SOLEMN_SHARING__: boolean;
+const sharingAvailable = typeof __SOLEMN_SHARING__ === 'undefined' || __SOLEMN_SHARING__;
+
 export const featureFlags = {
   /** Googly eyes on joints. */
   googlyEyes: true,
@@ -45,9 +48,9 @@ export const featureFlags = {
   /** JSON import/export. */
   jsonImportExport: true,
   /** Public share links (Vercel Blob / local share API). */
-  creatureSharing: true,
+  creatureSharing: sharingAvailable,
   /** Opt-in public creations library (catalog + Creatures gallery). */
-  publicCreationsLibrary: true,
+  publicCreationsLibrary: sharingAvailable,
 
   /** Elite replay. */
   eliteReplay: false,

@@ -25,6 +25,9 @@ import {
 } from "../appearance/googlyEyes";
 import { emptyAppearance } from "../appearance/types";
 import { BodyPartCatalogPicker } from "./BodyPartCatalogPicker";
+import { AssemblyShelf } from "./AssemblyShelf";
+import { designHasActuators, firstActuatorTool } from "../brain/driveGroups";
+import { useCloseStudioSheet } from "./StudioSheet";
 import {
   assignDriveGroup,
   boneHasMuscle,
@@ -61,6 +64,8 @@ import type { SkillId } from "../skills/skills";
 import {
   FOOT_MASS_MAX,
   FOOT_MASS_MIN,
+  MOTOR_TORQUE_MAX,
+  MOTOR_TORQUE_MIN,
   WHEEL_MASS_MAX,
   WHEEL_MASS_MIN,
   WHEEL_RADIUS_MAX,
@@ -494,6 +499,7 @@ export function CreatureBuilderOptions(props: CreatureBuilderInspectProps) {
 
 /** Build-dock selection inspectors (joint / bone / cloth / part / muscle). */
 export function CreatureBuilderInspector(props: CreatureBuilderInspectProps) {
+  const closeSheet = useCloseStudioSheet();
   const {
     selection,
     design,
@@ -507,6 +513,17 @@ export function CreatureBuilderInspector(props: CreatureBuilderInspectProps) {
   } = useInspect(props);
   return (
     <>
+              {!editPhysics && design.joints.length > 0 && !designHasActuators(design, isFeatureEnabled("motorWheels")) && (
+                <section className="inspector">
+                  <h3 className="subhead">Missing actuator</h3>
+                  <p className="hint">Training needs a muscle or a driven wheel. A muscle connects two bones.</p>
+                  <button type="button" onClick={() => { props.onToolChange(firstActuatorTool(design)); closeSheet?.(); }}>
+                    Use {firstActuatorTool(design)} tool
+                  </button>
+                </section>
+              )}
+              {!editPhysics && <AssemblyShelf body={design} ids={selection?.kind === "joints" ? selection.ids : []}
+                onInsert={(next, ids) => { commitDesign(next); setSelection(jointsSelection(ids)); }} />}
               {selection?.kind === "joints" &&
                 selection.ids.length > 1 &&
                 isFeatureEnabled("editorMultiSelectTransforms") &&
@@ -904,8 +921,8 @@ export function CreatureBuilderInspector(props: CreatureBuilderInspectProps) {
                           <span>Torque</span>
                           <input
                             type="range"
-                            min={8}
-                            max={80}
+                            min={MOTOR_TORQUE_MIN}
+                            max={MOTOR_TORQUE_MAX}
                             step={1}
                             value={joint.motorStrength ?? 36}
                             onChange={(e) =>

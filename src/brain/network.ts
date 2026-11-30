@@ -35,8 +35,7 @@ export function hiddenWidth(inputCount: number, outputCount: number): number {
  * Build MLP shape. `outputCount` is brain actuator channel count
  * (after drive-group collapse), not necessarily muscle count.
  */
-export function makeShape(outputCount: number, inputCount = OBS_COUNT): NetworkShape {
-  const hiddenCount = hiddenWidth(inputCount, outputCount);
+export function makeShape(outputCount: number, inputCount = OBS_COUNT, hiddenCount = hiddenWidth(inputCount, outputCount)): NetworkShape {
   // W1: hidden×input, b1: hidden, W2: out×hidden, b2: out
   const weightCount =
     hiddenCount * inputCount + hiddenCount + outputCount * hiddenCount + outputCount;

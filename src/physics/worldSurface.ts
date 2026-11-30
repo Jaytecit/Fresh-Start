@@ -3,9 +3,9 @@
  * Physics owns the colliders, but brains also need obstacle-relative support
  * rather than assuming every contact happens at the terrain heightfield.
  */
-import { sampleTerrainGrade, sampleTerrainHeight } from '../env/terrainMath';
+import { sampleTerrainGrade, sampleTerrainHeight } from '../env/terrainMath.js';
 import type { EnvTerrain } from '../env/types';
-import { TERRAIN_GRADE_SCALE } from './constants';
+import { TERRAIN_GRADE_SCALE } from './constants.js';
 import type { RAPIER } from './world';
 
 export interface WorldSurfaceVisual {

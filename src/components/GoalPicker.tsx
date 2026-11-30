@@ -17,6 +17,7 @@ export function GoalPicker({ goals, selectedId, onSelect, compact }: Props) {
           key={g.id}
           type="button"
           className={selectedId === g.id ? 'active' : ''}
+          aria-pressed={selectedId === g.id}
           onClick={() => onSelect(g.id)}
           title={g.blurb}
         >

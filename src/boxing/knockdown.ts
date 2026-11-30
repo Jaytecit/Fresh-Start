@@ -107,6 +107,11 @@ export function isBoxingTkoHit(event: BoxingHitEvent): boolean {
   );
 }
 
+/** A simultaneous ten-count ends the bout immediately as a draw. */
+export function boxingBoutStopped(clocks: readonly [BoxingFighterClock, BoxingFighterClock], tkoAttacker: BoxingOwner | null): boolean {
+  return tkoAttacker !== null || clocks[0].countedOut || clocks[1].countedOut;
+}
+
 export function resolveBoxingStop(
   clocks: readonly [BoxingFighterClock, BoxingFighterClock],
   tkoAttacker: BoxingOwner | null,

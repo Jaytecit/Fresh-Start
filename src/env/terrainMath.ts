@@ -16,7 +16,7 @@ import {
   TERRAIN_MIN_SAMPLES,
   TERRAIN_MIN_WAVES,
   TERRAIN_MIN_WIDTH,
-} from '../physics/constants';
+} from '../physics/constants.js';
 import type { EnvTerrain } from './types';
 
 export function clampTerrain(terrain: EnvTerrain): EnvTerrain {

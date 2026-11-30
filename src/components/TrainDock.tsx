@@ -114,6 +114,8 @@ export interface TrainDockProps {
   startEvolve: () => void;
   stopEvolve: () => void;
   playBest: () => void;
+  compareWinner?: () => void;
+  savedSeedPreview?: string;
   continueFromBest: () => void;
   onFocusPrev: () => void;
   onFocusNext: () => void;
@@ -147,6 +149,7 @@ function EvolveButtons({
   startEvolve,
   stopEvolve,
   playBest,
+  compareWinner,
   continueFromBest,
   onFocusPrev,
   onFocusNext,
@@ -160,6 +163,7 @@ function EvolveButtons({
   | "startEvolve"
   | "stopEvolve"
   | "playBest"
+  | "compareWinner"
   | "continueFromBest"
   | "onFocusPrev"
   | "onFocusNext"
@@ -202,6 +206,8 @@ function EvolveButtons({
                   Play best
                 </button>
               </HelpTip>
+              {compareWinner && <button type="button" disabled={!bestGenome || evolveProgress.running || h2hRunning}
+                onClick={compareWinner}>Compare</button>}
               <HelpTip tip="Improve this run’s best brain instead of starting random.">
                 <button
                   type="button"
@@ -274,7 +280,6 @@ export function TrainDock(props: TrainDockProps) {
     hideSolidStruts,
     setHideSolidStruts,
     onHideStrutsSim,
-    envDesign,
     runSeed,
     setRunSeed,
     antiScoot,
@@ -325,6 +330,7 @@ export function TrainDock(props: TrainDockProps) {
       startEvolve={startEvolve}
       stopEvolve={stopEvolve}
       playBest={playBest}
+      compareWinner={props.compareWinner}
       continueFromBest={continueFromBest}
       onFocusPrev={onFocusPrev}
       onFocusNext={onFocusNext}
@@ -332,15 +338,21 @@ export function TrainDock(props: TrainDockProps) {
   );
 
   if (collapsed) {
+    const trainingAction = evolveProgress.running ? "Stop" : gaKnobs.startFrom === "saved" ? "Evolve from saved" : "Evolve fresh";
     return (
       <div className="dock-summary">
-        {evolveButtons}
-        <span className="dock-summary-stats">
-          {h2hRunning && h2hProgress
-            ? `Race ${h2hProgress.episodeT.toFixed(1)}/${h2hProgress.episodeDuration.toFixed(0)}s`
-            : `Gen ${evolveProgress.generation} · Best ${evolveProgress.bestFitness.toFixed(2)}`}
-          {isFeatureEnabled("environmentsRepo") ? ` · ${envDesign.name}` : ""}
-        </span>
+        <button type="button" className="studio-primary" aria-label={trainingAction}
+          disabled={!evolveProgress.running && (h2hRunning || !designHasActuators(design, isFeatureEnabled("motorWheels")))}
+          onClick={() => evolveProgress.running ? stopEvolve() : startEvolve()}>
+          <span className="studio-long-label">{trainingAction}</span>
+          <span className="studio-short-label">{evolveProgress.running ? "Stop" : gaKnobs.startFrom === "saved" ? "Evolve saved" : "Evolve"}</span>
+        </button>
+        <button type="button" disabled={!bestGenome || evolveProgress.running || h2hRunning} onClick={playBest}>Play best</button>
+        {props.compareWinner && <button type="button" disabled={!bestGenome || evolveProgress.running || h2hRunning}
+          onClick={props.compareWinner}>Compare</button>}
+        {isFeatureEnabled("savedModels") && <button type="button" disabled={!bestGenome || evolveProgress.running || h2hRunning}
+          aria-label="Save trained" onClick={() => persistTrained({ download: false, kind: "trained" })}>Save<span className="studio-long-label"> trained</span></button>}
+        {evolveProgress.running && <span className="dock-summary-stats">Gen {evolveProgress.generation}</span>}
       </div>
     );
   }
@@ -834,6 +846,7 @@ export function TrainDock(props: TrainDockProps) {
                       .filter((m) => m.task === activeTask)
                       .map((m) => ({ id: m.id, name: m.name }))}
                     onChange={setGaKnobs}
+                    savedSeedPreview={props.savedSeedPreview}
                     showSchedules={isFeatureEnabled("trainSchedules")}
                   />
               )}

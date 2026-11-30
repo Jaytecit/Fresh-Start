@@ -29,9 +29,7 @@ async function assertYieldAllowsInterleaving(): Promise<void> {
 async function assertStopWorksMidRun(): Promise<void> {
   let stop = false;
   let progressTicks = 0;
-  const timer = setTimeout(() => {
-    stop = true;
-  }, 120);
+  let timer: ReturnType<typeof setTimeout> | undefined;
 
   const result = await evolveRun({
     design: cloneDesign(SIMPLE_HOPPER),
@@ -39,8 +37,9 @@ async function assertStopWorksMidRun(): Promise<void> {
     maxGenerations: 8,
     seed: 5,
     shouldContinue: () => !stop,
-    onProgress: () => {
+    onProgress: (progress) => {
       progressTicks++;
+      if (progress.running && timer === undefined) timer = setTimeout(() => { stop = true; }, 0);
     },
   });
   clearTimeout(timer);

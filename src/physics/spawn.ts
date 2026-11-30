@@ -151,7 +151,7 @@ export function syncCreatureSoftCcd(creature: SpawnedCreature): void {
   }
 }
 
-function jointSpawnMass(design: CreatureDesign, j: CreatureDesign['joints'][number]): number {
+export function jointSpawnMass(design: CreatureDesign, j: CreatureDesign['joints'][number]): number {
   // Wheel mass wins when both flags are set (airborne pivot / undercarriage bias).
   if (j.isWheel && design.wheelMass !== undefined) {
     return clampWheelMass(design.wheelMass);

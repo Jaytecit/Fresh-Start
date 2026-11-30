@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { isFeatureEnabled } from '../port/featureFlags';
+import { ModalSurface } from './ModalSurface';
 
 export type ShareDialogPhase = 'confirm' | 'busy' | 'done' | 'error';
 
@@ -9,6 +10,7 @@ export interface ShareDialogProps {
   url: string;
   error?: string | null;
   listed?: boolean;
+  listingPending?: boolean;
   onClose: () => void;
   /** Called when the user confirms share creation (with opt-in listing). */
   onConfirm: (opts: { listPublic: boolean }) => void;
@@ -20,6 +22,7 @@ export function ShareDialog({
   url,
   error = null,
   listed = false,
+  listingPending = false,
   onClose,
   onConfirm,
 }: ShareDialogProps) {
@@ -34,12 +37,7 @@ export function ShareDialog({
       setListPublic(false);
       return;
     }
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && phase !== 'busy') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose, phase]);
+  }, [open]);
 
   if (!open) return null;
 
@@ -61,16 +59,11 @@ export function ShareDialog({
   };
 
   return (
-    <div className="share-dialog-backdrop" role="presentation" onClick={() => {
-      if (phase !== 'busy') onClose();
-    }}>
+    <ModalSurface className="share-dialog-backdrop" labelledBy="share-dialog-title"
+      focusKey={phase} onDismiss={phase === 'busy' ? undefined : onClose}>
       <div
         ref={dialogRef}
         className="share-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="share-dialog-title"
-        onClick={(e) => e.stopPropagation()}
       >
         <h2 id="share-dialog-title">Share Creature</h2>
 
@@ -111,12 +104,13 @@ export function ShareDialog({
           </>
         )}
 
-        {phase === 'busy' && <p className="hint">Creating share link…</p>}
+        {phase === 'busy' && <p className="hint" role="status">Creating share link…</p>}
 
         {phase === 'error' && (
           <>
-            <p className="share-dialog-error">{error}</p>
+            <p className="share-dialog-error" role="alert">{error}</p>
             <div className="button-row" style={{ marginTop: '0.75rem' }}>
+              <button type="button" onClick={() => onConfirm({ listPublic })}>Try again</button>
               <button type="button" onClick={onClose}>
                 Close
               </button>
@@ -132,6 +126,8 @@ export function ShareDialog({
                 ? ' It is also listed in Public creations.'
                 : ''}
             </p>
+            {listingPending && <p role="status">Your link works. The gallery listing is still pending.</p>}
+            {error && <p className="share-dialog-error" role="alert">{error}</p>}
             <input
               className="share-dialog-url"
               type="text"
@@ -144,6 +140,7 @@ export function ShareDialog({
               <button type="button" className="primary" onClick={() => void copy()}>
                 {copied ? 'Copied' : 'Copy Link'}
               </button>
+              {listingPending && <button type="button" onClick={() => onConfirm({ listPublic: true })}>Retry gallery listing</button>}
               <a className="button-link" href={url} target="_blank" rel="noreferrer">
                 Open Share Page
               </a>
@@ -162,6 +159,6 @@ export function ShareDialog({
           </div>
         )}
       </div>
-    </div>
+    </ModalSurface>
   );
 }

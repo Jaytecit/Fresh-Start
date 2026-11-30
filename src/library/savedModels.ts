@@ -9,7 +9,13 @@ import { cloneDesign, type CreatureDesign } from '../creature/types';
 import type { BoxingDivisionId } from '../boxing/divisions';
 import type { JoustingDivisionId } from '../jousting/divisions';
 import { recipeFingerprint } from './bestEver';
+import { compileControllerManifest, currentControllerManifest, type ControllerManifest } from '../brain/controllerManifest';
+import { cloneEnvironment, type EnvironmentDesign } from '../env/types';
+import { CURRENT_REPLAY_VERSIONS, type ReplayVersionSnapshot } from './replayMetadata';
+import type { EvaluationSettings } from '../brain/evaluationSettings';
+import { applyMorphToDesign } from '../creature/morphGenes';
 
+import { readLibrary, writeLibrary } from './libraryStore';
 const STORAGE_KEY = 'freshstart_saved_models_v1';
 
 /** H7 — optional dance curriculum metadata on saved models. */
@@ -65,62 +71,40 @@ export interface SavedModel {
    * Restored into Train → Rhythm on load so obs 10–11 match training.
    */
   phaseClockHz?: number;
+  /** Ordered semantic binding for every observation and actuator channel. */
+  controllerManifest?: ControllerManifest;
+  /** Self-contained body snapshot for trained saves (all task families). */
+  trainedDesign?: CreatureDesign;
+  trainingSource?: NonNullable<Genome['replay']>['trainingSource'];
+  /** Authored world used to evaluate this trained controller. */
+  environment?: EnvironmentDesign;
+  /** Simulation/scoring contracts required to interpret the snapshot. */
+  replayVersions?: ReplayVersionSnapshot;
+  evaluation?: EvaluationSettings;
 }
 
-export function encodeWeights(weights: Float32Array): string {
-  const bytes = new Uint8Array(weights.buffer, weights.byteOffset, weights.byteLength);
-  let bin = '';
-  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
-  return btoa(bin);
-}
-
-export function decodeWeights(b64: string): Float32Array {
-  const bin = atob(b64);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  return new Float32Array(bytes.buffer);
-}
-
+export { decodeWeights, encodeWeights } from './weightEncoding.js';
+import { decodeWeights, encodeWeights } from './weightEncoding.js';
 /** @deprecated Use displayNameForTrained from fileVocabulary. */
 export function trainedModelName(buildName: string): string {
   const base = (buildName || 'Creature').trim() || 'Creature';
   return base;
 }
 
-function readAll(): SavedModel[] {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as SavedModel[];
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
+function readAll(forUpdate = false): SavedModel[] {
+  return readLibrary<SavedModel>(STORAGE_KEY, forUpdate);
 }
 
-function writeAll(models: SavedModel[]): void {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(models));
+function writeAll(items: SavedModel[]): void {
+  writeLibrary(STORAGE_KEY, items);
 }
-
 function nameKey(name: string): string {
   return name.trim().toLowerCase();
 }
 
-function dedupeByName(models: SavedModel[]): SavedModel[] {
-  const best = new Map<string, SavedModel>();
-  for (const model of models) {
-    const key = nameKey(model.name) || model.id;
-    const prev = best.get(key);
-    if (!prev || model.savedAt >= prev.savedAt) best.set(key, model);
-  }
-  return [...best.values()];
-}
-
 export function loadSavedModels(): SavedModel[] {
-  const all = readAll();
-  const deduped = dedupeByName(all);
-  if (deduped.length !== all.length) writeAll(deduped);
-  return deduped.sort((a, b) => b.savedAt - a.savedAt);
+  // Different goals/brains can legitimately share a display name.
+  return readAll().sort((a, b) => b.savedAt - a.savedAt);
 }
 
 export function findSavedModelByName(name: string): SavedModel | undefined {
@@ -140,20 +124,47 @@ type SaveModelOpts = {
   boxingMeta?: BoxingModelMeta;
   joustingMeta?: JoustingModelMeta;
   phaseClockHz?: number;
+  environment?: EnvironmentDesign;
+  evaluation?: EvaluationSettings;
 };
 
 function buildSavedModel(opts: SaveModelOpts, id: string): SavedModel {
+  const replay = opts.genome.replay;
+  const effectiveDesign = replay?.design ?? applyMorphToDesign(opts.genome.topology ?? opts.design, opts.genome.morph);
+  const shape = replay?.shape ?? opts.shape;
+  const environment = replay?.environment ?? opts.environment;
+  const evaluation = replay?.evaluation ?? opts.evaluation;
+  const controllerManifest = compileControllerManifest(effectiveDesign, {
+    task: opts.task,
+    inputCount: shape.inputCount,
+    outputCount: shape.outputCount,
+    includeWheels: opts.task !== 'dance',
+  });
   return {
     id,
     name: opts.name || `${opts.task} model`,
     kind: opts.kind ?? 'trained',
     task: opts.task,
-    shape: { ...opts.shape },
-    weightsB64: encodeWeights(opts.genome.weights),
-    designFingerprint: recipeFingerprint(opts.task, opts.design),
-    designName: opts.design.name,
+    shape: { ...shape },
+    weightsB64: encodeWeights(replay?.weights ?? opts.genome.weights),
+    designFingerprint: recipeFingerprint(opts.task, effectiveDesign),
+    designName: effectiveDesign.name,
     fitness: opts.genome.fitness,
     savedAt: Date.now(),
+    controllerManifest,
+    replayVersions: { ...CURRENT_REPLAY_VERSIONS },
+    ...(replay?.trainingSource ? {trainingSource:{...replay.trainingSource}} : {}),
+    ...(evaluation ? { evaluation: structuredClone(evaluation) } : {}),
+    ...(opts.kind !== 'brain'
+      ? {
+          trainedDesign: cloneDesign(effectiveDesign),
+          ...(environment
+            ? {
+                environment: cloneEnvironment(environment),
+              }
+            : {}),
+        }
+      : {}),
     ...(opts.genome.morph
       ? {
           morph: opts.genome.morph,
@@ -162,9 +173,9 @@ function buildSavedModel(opts: SaveModelOpts, id: string): SavedModel {
       : {}),
     ...(opts.danceMeta ? { danceMeta: { ...opts.danceMeta } } : {}),
     ...(opts.boxingMeta ? { boxingMeta: { ...opts.boxingMeta } } : {}),
-    ...(opts.task === 'boxing' ? { boxingDesign: cloneDesign(opts.design) } : {}),
+    ...(opts.task === 'boxing' ? { boxingDesign: cloneDesign(effectiveDesign) } : {}),
     ...(opts.joustingMeta ? { joustingMeta: { ...opts.joustingMeta } } : {}),
-    ...(opts.task === 'jousting' ? { joustingDesign: cloneDesign(opts.design) } : {}),
+    ...(opts.task === 'jousting' ? { joustingDesign: cloneDesign(effectiveDesign) } : {}),
     ...(typeof opts.phaseClockHz === 'number' && Number.isFinite(opts.phaseClockHz)
       ? { phaseClockHz: clampPhaseClockHz(opts.phaseClockHz) }
       : {}),
@@ -176,14 +187,14 @@ export function saveModel(opts: SaveModelOpts): SavedModel {
     opts,
     `m_${Date.now().toString(36)}_${Math.floor(Math.random() * 1e6).toString(36)}`,
   );
-  const all = readAll();
+  const all = readAll(true);
   all.push(model);
   writeAll(all);
   return model;
 }
 
 export function replaceSavedModel(id: string, opts: SaveModelOpts): SavedModel | null {
-  const all = readAll();
+  const all = readAll(true);
   const idx = all.findIndex((m) => m.id === id);
   if (idx < 0) return null;
   const model = buildSavedModel(opts, id);
@@ -193,19 +204,19 @@ export function replaceSavedModel(id: string, opts: SaveModelOpts): SavedModel |
 }
 
 export function deleteSavedModel(id: string): void {
-  writeAll(readAll().filter((m) => m.id !== id));
+  writeAll(readAll(true).filter((m) => m.id !== id));
 }
 
 /** Rename a saved trained/brain entry. Empty names are ignored. */
-export function renameSavedModel(id: string, name: string): SavedModel | null {
+export function renameSavedModel(id: string, name: string, replaceId?: string): SavedModel | null {
   const trimmed = name.trim();
   if (!trimmed) return null;
-  const all = readAll();
+  const all = readAll(true);
   const idx = all.findIndex((m) => m.id === id);
   if (idx < 0) return null;
   const next: SavedModel = { ...all[idx], name: trimmed };
   all[idx] = next;
-  writeAll(all);
+  writeAll(replaceId && replaceId !== id ? all.filter(model => model.id !== replaceId) : all);
   return next;
 }
 
@@ -222,10 +233,12 @@ export function modelToSeed(model: SavedModel): {
   shape: NetworkShape;
   weights: Float32Array;
   morph?: MorphGenes;
+  controllerManifest?: ControllerManifest;
 } {
   return {
     shape: { ...model.shape },
     weights: decodeWeights(model.weightsB64),
-    ...(model.morph ? { morph: model.morph } : {}),
+    ...(!model.trainedDesign && (model.replayVersions?.physics ?? 1) === 1 && model.morph ? { morph: model.morph } : {}),
+    ...(model.controllerManifest ? { controllerManifest: currentControllerManifest(model.controllerManifest) } : {}),
   };
 }

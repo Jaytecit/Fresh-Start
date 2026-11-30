@@ -23,7 +23,8 @@ import type {
   TaskId,
 } from "../brain/types";
 import type { TaskEpisodeMetrics } from "../brain/taskScore";
-import { cloneDesign, type CreatureDesign } from "../creature/types";
+import type { CreatureDesign } from "../creature/types";
+import { ImportJsonButton } from "./ImportJsonButton";
 import {
   clampCourseStageIndex,
   hasCourseCurriculum,
@@ -39,7 +40,7 @@ import {
 import { displayNameForTrained } from "../library/fileVocabulary";
 import {
   EXPERIMENT_PACK_VERSION,
-  exportExperimentPackJson,
+  exportExperimentPackJson, experimentFromModel,
   exportRecipeJson,
   loadNamedRecipes,
   saveNamedRecipe,
@@ -127,6 +128,9 @@ export interface TrainSidebarProps {
   gaKnobs: GaKnobSet;
   setGaKnobs: (next: GaKnobSet | ((k: GaKnobSet) => GaKnobSet)) => void;
   namedRecipes: TrainingRecipeSave[];
+  currentTrainedFile: () => string | null;
+  onImportTraining: (kind: "recipe" | "experiment", text: string) => void;
+  onFileError: (message: string) => void;
   setNamedRecipes: (next: TrainingRecipeSave[]) => void;
   bestGenome: { shape: NetworkShape; genome: Genome } | null;
   envDesign: EnvironmentDesign;
@@ -201,7 +205,6 @@ export function TrainSidebar(p: TrainSidebarProps) {
     namedRecipes,
     setNamedRecipes,
     bestGenome,
-    envDesign,
     controlsOpen,
     setControlsOpen,
     liveBrain,
@@ -515,7 +518,7 @@ export function TrainSidebar(p: TrainSidebarProps) {
                       <h3 className="subhead">Senses</h3>
                       <label
                         className="toggle-row"
-                        title="Append forward/down Rapier ray whiskers to brain inputs. Requires a fresh evolve (layout change)."
+                        title="Append physical and short-range score-zone whiskers to brain inputs. Requires a fresh evolve (layout change)."
                       >
                         <input
                           type="checkbox"
@@ -538,9 +541,10 @@ export function TrainSidebar(p: TrainSidebarProps) {
                         Raycast whiskers
                       </label>
                       <p className="hint muted">
-                        5 range sensors (forward / up / down). Helps obstacle
-                        courses; changes brain input size — evolve fresh or load
-                        a matching model.
+                        5 physical range sensors plus local reward, penalty, and
+                        landing-zone sight along each ray. Zones behind physical
+                        cover stay hidden. Changes brain input size — evolve
+                        fresh or load a matching model.
                       </p>
                     </div>
                   )}
@@ -749,12 +753,12 @@ export function TrainSidebar(p: TrainSidebarProps) {
                           knobs: { ...gaKnobs },
                           createdAt: Date.now(),
                         };
-                        saveNamedRecipe(recipe);
-                        setNamedRecipes(loadNamedRecipes());
-                        downloadText(
-                          `${name.trim().replace(/\s+/g, "_")}_recipe.json`,
-                          exportRecipeJson(recipe),
-                        );
+                        const filename = `${name.trim().replace(/\s+/g, "_")}_recipe.json`;
+                        downloadText(filename, exportRecipeJson(recipe));
+                        try {
+                          saveNamedRecipe(recipe);
+                          setNamedRecipes(loadNamedRecipes());
+                        } catch (error) { p.onFileError(error instanceof Error ? error.message : String(error)); }
                       }}
                     >
                       Save recipe
@@ -771,29 +775,18 @@ export function TrainSidebar(p: TrainSidebarProps) {
                             `${design.name || "Creature"}_${activeTask}`,
                           ) ?? "";
                         if (!name.trim()) return;
-                        downloadText(
-                          `${name.trim().replace(/\s+/g, "_")}_pack.json`,
-                          exportExperimentPackJson({
-                            kind: "experiment_pack",
-                            version: EXPERIMENT_PACK_VERSION,
-                            name: name.trim(),
-                            goalId,
-                            task: activeTask,
-                            design: cloneDesign(design),
-                            environment: cloneEnvironment(envDesign),
-                            knobs: { ...gaKnobs },
-                            brain: {
-                              shape: bestGenome.shape,
-                              weights: Array.from(bestGenome.genome.weights),
-                              fitness: bestGenome.genome.fitness,
-                            },
-                            createdAt: Date.now(),
-                          }),
-                        );
+                        const file = p.currentTrainedFile();
+                        if (!file) return;
+                        try {
+                          const pack = experimentFromModel(name.trim(), gaKnobs, file);
+                          downloadText(`${name.trim().replace(/\s+/g, "_")}_pack.json`, exportExperimentPackJson(pack));
+                        } catch (error) { p.onFileError(error instanceof Error ? error.message : String(error)); }
                       }}
                     >
                       Export experiment pack
                     </button>
+                    <ImportJsonButton label="Import recipe" disabled={evolveProgress.running} onRead={text => p.onImportTraining("recipe", text)} onError={p.onFileError} />
+                    <ImportJsonButton label="Import experiment pack" disabled={evolveProgress.running} onRead={text => p.onImportTraining("experiment", text)} onError={p.onFileError} />
                   </div>
                   {namedRecipes.length > 0 && (
                     <div className="button-col" style={{ marginTop: "0.35rem" }}>

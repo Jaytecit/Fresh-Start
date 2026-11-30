@@ -64,76 +64,80 @@ export async function evolveRun(options: EvolveOptions): Promise<EvolveResult> {
 
   const shape = shapeForDesign(design);
   const sim = new Simulation();
-  await sim.init();
 
-  let population: Genome[] = [];
-  for (let i = 0; i < popSize; i++) {
-    population.push({ weights: randomWeights(shape, rng), fitness: 0 });
-  }
+  try {
+    await sim.init();
+    let population: Genome[] = [];
+    for (let i = 0; i < popSize; i++) {
+      population.push({ weights: randomWeights(shape, rng), fitness: 0 });
+    }
 
-  let bestOverall: Genome = {
-    weights: cloneWeights(population[0].weights),
-    fitness: -Infinity,
-  };
-  const history: EvolveResult['history'] = [];
+    let bestOverall: Genome = {
+      weights: cloneWeights(population[0].weights),
+      fitness: -Infinity,
+    };
+    const history: EvolveResult['history'] = [];
 
-  const report = (
-    generation: number,
-    evaluated: number,
-    running: boolean,
-    status: string,
-  ) => {
-    options.onProgress?.({
-      generation,
-      evaluated,
-      populationSize: popSize,
-      bestFitness: bestOverall.fitness === -Infinity ? 0 : bestOverall.fitness,
-      meanFitness: meanFitness(population),
-      running,
-      status,
-    });
-  };
+    const report = (
+      generation: number,
+      evaluated: number,
+      running: boolean,
+      status: string,
+    ) => {
+      options.onProgress?.({
+        generation,
+        evaluated,
+        populationSize: popSize,
+        bestFitness: bestOverall.fitness === -Infinity ? 0 : bestOverall.fitness,
+        meanFitness: meanFitness(population),
+        running,
+        status,
+      });
+    };
 
-  for (let gen = 0; gen < maxGen; gen++) {
-    for (let i = 0; i < population.length; i++) {
+    for (let gen = 0; gen < maxGen; gen++) {
+      for (let i = 0; i < population.length; i++) {
+        if (options.shouldContinue && !options.shouldContinue()) {
+          report(gen, i, false, 'Stopped');
+          return {
+            shape,
+            best: bestOverall,
+            generation: gen,
+            history,
+          };
+        }
+
+        const result = evaluateRunEpisode(sim, design, shape, population[i].weights);
+        population[i].fitness = result.fitness;
+        if (result.fitness > bestOverall.fitness) {
+          bestOverall = {
+            weights: cloneWeights(population[i].weights),
+            fitness: result.fitness,
+          };
+        }
+        report(gen, i + 1, true, `Gen ${gen} · genome ${i + 1}/${popSize}`);
+
+        await yieldToBrowser();
+      }
+
+      population.sort((a, b) => b.fitness - a.fitness);
+      const best = population[0].fitness;
+      const mean = meanFitness(population);
+      history.push({ generation: gen, best, mean });
+      report(gen, popSize, true, `Gen ${gen} done · best ${best.toFixed(3)}`);
+
+      if (gen === maxGen - 1) break;
       if (options.shouldContinue && !options.shouldContinue()) {
-        report(gen, i, false, 'Stopped');
-        return {
-          shape,
-          best: bestOverall,
-          generation: gen,
-          history,
-        };
+        report(gen, popSize, false, 'Stopped');
+        break;
       }
 
-      const result = evaluateRunEpisode(sim, design, shape, population[i].weights);
-      population[i].fitness = result.fitness;
-      if (result.fitness > bestOverall.fitness) {
-        bestOverall = {
-          weights: cloneWeights(population[i].weights),
-          fitness: result.fitness,
-        };
-      }
-      report(gen, i + 1, true, `Gen ${gen} · genome ${i + 1}/${popSize}`);
-
-      await yieldToBrowser();
+      population = breedNextGeneration(population, popSize, rng);
     }
 
-    population.sort((a, b) => b.fitness - a.fitness);
-    const best = population[0].fitness;
-    const mean = meanFitness(population);
-    history.push({ generation: gen, best, mean });
-    report(gen, popSize, true, `Gen ${gen} done · best ${best.toFixed(3)}`);
-
-    if (gen === maxGen - 1) break;
-    if (options.shouldContinue && !options.shouldContinue()) {
-      report(gen, popSize, false, 'Stopped');
-      break;
-    }
-
-    population = breedNextGeneration(population, popSize, rng);
+    report(history.length > 0 ? history[history.length - 1].generation : 0, popSize, false, 'Done');
+    return { shape, best: bestOverall, generation: history.length, history };
+  } finally {
+    sim.dispose();
   }
-
-  report(history.length > 0 ? history[history.length - 1].generation : 0, popSize, false, 'Done');
-  return { shape, best: bestOverall, generation: history.length, history };
 }

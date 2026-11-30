@@ -123,6 +123,7 @@ import {
   aeroPresenceScale,
   emptyMetrics,
   scoreTaskPerformance,
+  taskScoreContextForEnvironment,
   updateJumpFlightTrackers,
 } from '../src/brain/taskScore.ts';
 import { buildObservations } from '../src/brain/observations.ts';
@@ -2024,7 +2025,7 @@ async function assertScoreRegions(): Promise<void> {
       [landingRegion],
       FIXED_DT,
       accum,
-      0,
+      0, sim.world,
     );
     assert(accum.landingReward === 0, 'landing blocked at airTime=0');
     accum = updateScoreRegionAccum(
@@ -2032,7 +2033,7 @@ async function assertScoreRegions(): Promise<void> {
       [landingRegion],
       FIXED_DT,
       accum,
-      1,
+      1, sim.world,
     );
     assert(
       Math.abs(accum.landingReward - 12) < 1e-6,
@@ -2043,7 +2044,7 @@ async function assertScoreRegions(): Promise<void> {
       [landingRegion],
       FIXED_DT,
       accum,
-      1,
+      1, sim.world,
     );
     assert(
       Math.abs(again.landingReward - 12) < 1e-6,
@@ -2732,6 +2733,139 @@ async function assertSpecialistFlightGoals(): Promise<void> {
   );
 }
 
+async function assertAuthoredMotorGapGoals(): Promise<void> {
+  const landingEnv = flatGroundEnv('Authored gap landing');
+  landingEnv.obstacles = [
+    { id: 'launch', kind: 'ramp', x: 40, y: 5, w: 30, h: 1 },
+  ];
+  landingEnv.regions = [
+    {
+      id: 'landing',
+      kind: 'landing',
+      x: 100,
+      y: 5,
+      w: 20,
+      h: 2,
+      rate: 12,
+    },
+  ];
+  landingEnv.markers = [
+    { id: 'start', kind: 'start', x: 0, y: 5, w: 2, h: 10 },
+    { id: 'finish', kind: 'finish', x: 140, y: 5, w: 2, h: 10 },
+  ];
+  const landingContext = taskScoreContextForEnvironment(landingEnv, 0);
+  assert(
+    landingContext.motorGapTarget?.kind === 'landing' &&
+      Math.abs((landingContext.motorGapTarget.distance ?? 0) - 90) < 1e-6,
+    `authored landing target ${JSON.stringify(landingContext.motorGapTarget)}`,
+  );
+
+  const sim = new Simulation();
+  await sim.init();
+  for (const design of [MOTOR_CART, SIMPLE_HOPPER, SIMPLE_GLIDER]) {
+    sim.loadDesign(cloneDesign(design));
+    const noLanding = scoreTaskPerformance(
+      'motor_gap',
+      sim.creature!,
+      0,
+      false,
+      0,
+      0,
+      0,
+      1,
+      0,
+      emptyScoreRegionAccum(),
+      undefined,
+      0,
+      1,
+      150,
+      0,
+      0,
+      landingContext,
+    );
+    assert(
+      noLanding.motorGapTargetReached === false &&
+        noLanding.fitness <= 90 * 0.15 + 1e-6,
+      `authored gap bypass locked for ${design.name}: ${noLanding.fitness}`,
+    );
+  }
+
+  sim.loadDesign(cloneDesign(MOTOR_CART));
+  const landingAccum = emptyScoreRegionAccum();
+  landingAccum.landingReward = 12;
+  const landed = scoreTaskPerformance(
+    'motor_gap',
+    sim.creature!,
+    0,
+    false,
+    0,
+    0,
+    0,
+    1,
+    0,
+    landingAccum,
+    undefined,
+    0,
+    1,
+    150,
+    0,
+    0,
+    landingContext,
+  );
+  assert(
+    landed.motorGapTargetReached === true && landed.fitness > 60,
+    `authored landing unlocks past-gap score: ${landed.fitness}`,
+  );
+
+  const course = emptyCourseMarkerAccum(landingEnv.markers);
+  assert(
+    !shouldEndEpisodeOnLanding(landingAccum, course),
+    'landing must not end an authored course before its finish',
+  );
+  assert(
+    shouldEndEpisodeOnLanding(landingAccum, { ...course, finished: true }),
+    'landing may settle an authored course after its finish',
+  );
+
+  const finishEnv = flatGroundEnv('Authored finish gate');
+  finishEnv.obstacles = [
+    { id: 'ramp', kind: 'ramp', x: 25, y: 3, w: 20, h: 1 },
+  ];
+  finishEnv.markers = [
+    { id: 'start', kind: 'start', x: 0, y: 4, w: 2, h: 8 },
+    { id: 'finish', kind: 'finish', x: 80, y: 4, w: 4, h: 8 },
+  ];
+  const finishContext = taskScoreContextForEnvironment(finishEnv, 0);
+  assert(
+    finishContext.motorGapTarget?.kind === 'finish' &&
+      Math.abs((finishContext.motorGapTarget.distance ?? 0) - 78) < 1e-6,
+    `authored finish target ${JSON.stringify(finishContext.motorGapTarget)}`,
+  );
+
+  const pitEnv = flatGroundEnv('Authored pit gate');
+  pitEnv.obstacles = [
+    { id: 'pit', kind: 'pit', x: 60, y: 0, w: 20, h: 8 },
+  ];
+  const pitContext = taskScoreContextForEnvironment(pitEnv, 0);
+  assert(
+    pitContext.motorGapTarget?.kind === 'pit' &&
+      Math.abs((pitContext.motorGapTarget.distance ?? 0) - 70) < 1e-6,
+    `authored pit target ${JSON.stringify(pitContext.motorGapTarget)}`,
+  );
+
+  const plainAuthored = flatGroundEnv('Authored without gap semantics');
+  plainAuthored.obstacles = [
+    { id: 'box', kind: 'box', x: 15, y: 1, w: 2, h: 2 },
+  ];
+  const plainContext = taskScoreContextForEnvironment(plainAuthored, 0);
+  assert(
+    plainContext.motorGapTarget?.kind === 'authored' &&
+      plainContext.motorGapTarget.distance == null,
+    'authored worlds without a gap gate must not inherit built-in x=36',
+  );
+  console.log('authored motor-gap goals OK (landing, finish, pit, model types)');
+}
+
 async function main(): Promise<void> {
   assertCatalogAndZones();
   assertPackages();
@@ -2749,6 +2883,7 @@ async function main(): Promise<void> {
   await assertLaunchTower();
   await assertLaunchPad();
   await assertSpecialistFlightGoals();
+  await assertAuthoredMotorGapGoals();
   await assertJumpTaskScores();
   await assertRoughTaskScores();
   await assertMotorTorqueMoves();

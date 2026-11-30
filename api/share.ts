@@ -1,8 +1,6 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import {
-  catalogEntryFromSummary,
-  parseSharePostBody,
-} from './_lib/catalog.js';
+import { parseSharePostBody } from './_lib/catalog.js';
+import { publishShare } from './_lib/publish.js';
 import {
   allowSharePost,
   clientIp,
@@ -10,7 +8,6 @@ import {
   requestOrigin,
   setCors,
 } from './_lib/http.js';
-import { createShareId } from './_lib/shareIds.js';
 import { SHARE_MAX_JSON_BYTES } from './_lib/shareLimits.js';
 import { storeCatalogEntry, storeShareJson } from './_lib/store.js';
 import { validateShareBody } from './_lib/validateShare.js';
@@ -65,24 +62,11 @@ export default async function handler(
     return;
   }
 
-  const id = createShareId();
   try {
-    await storeShareJson(id, validated.raw);
-    if (parsed.listPublic) {
-      await storeCatalogEntry(
-        catalogEntryFromSummary(id, validated.summary),
-      );
-    }
+    const receipt = await publishShare(validated, parsed, { saveModel: storeShareJson, listModel: storeCatalogEntry });
+    res.status(201).json({ ...receipt, url: `${requestOrigin(req)}/share/${receipt.id}` });
   } catch (err) {
     console.error('[share] store failed', err);
     res.status(500).json({ error: 'The creature could not be shared.' });
-    return;
   }
-
-  const origin = requestOrigin(req);
-  res.status(201).json({
-    id,
-    url: `${origin}/share/${id}`,
-    listed: parsed.listPublic,
-  });
 }

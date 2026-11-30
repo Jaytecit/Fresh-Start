@@ -2,6 +2,10 @@
 
 Porting from the old sandbox is finished. This is the only open-work list.
 
+## November 30 audit
+
+The [implementation and verification ledger](docs/audits/2026-11-30/IMPLEMENTATION.md) covers the 47 findings, the revised workspaces and the shipped Train and Build upgrades. The [public release checks](docs/audits/2026-11-30/IMPLEMENTATION.md#public-release) cover hosted sharing and the iPhone Simulator Safari playthrough. The [original audit](docs/audits/2026-11-30/README.md) retains the starting measurements and reproductions.
+
 ## Training
 
 - Progressive limits: after a clear, auto-raise course difficulty (taller tower, wider gap, rougher terrain) for climb and rough-terrain goals.

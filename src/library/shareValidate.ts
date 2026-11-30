@@ -1,14 +1,8 @@
 /**
  * C6 — Validate untrusted shared model JSON before store / open.
  */
-import type { NetworkShape, TaskId } from '../brain/types';
-import type { CreatureDesign } from '../creature/types';
-import {
-  importModelJson,
-  type JsonResult,
-  type ModelExport,
-} from './jsonIO';
-import type { DanceCurriculumMeta } from './savedModels';
+import type { NetworkShape } from '../brain/types.js';
+import { importModelJson, type ModelExport } from './jsonIO.js';
 import {
   SHARE_MAX_BONES,
   SHARE_MAX_HIDDEN_COUNT,
@@ -21,7 +15,7 @@ import {
   SHARE_MAX_WEIGHT_COUNT,
   SHARE_MAX_WEIGHTS_B64_LENGTH,
   SHARE_SUPPORTED_MODEL_VERSION,
-} from './shareLimits';
+} from './shareLimits.js';
 
 export type ShareValidateErrorCode =
   | 'too_large'
@@ -35,16 +29,7 @@ export type ShareValidateResult =
       ok: true;
       raw: string;
       model: ModelExport;
-      imported: {
-        name: string;
-        task: TaskId;
-        shape: NetworkShape;
-        weights: Float32Array;
-        fitness: number;
-        design: CreatureDesign;
-        danceMeta?: DanceCurriculumMeta;
-        phaseClockHz?: number;
-      };
+      imported: Extract<ReturnType<typeof importModelJson>, { ok: true }>['value'];
     }
   | { ok: false; code: ShareValidateErrorCode; error: string };
 
@@ -139,7 +124,7 @@ export function validateSharePayload(raw: string): ShareValidateResult {
       error: 'This shared file is not a valid Solemn Sandbox creature.',
     };
   }
-  if (data.version !== SHARE_SUPPORTED_MODEL_VERSION) {
+  if (data.version !== 1 && data.version !== 2 && data.version !== SHARE_SUPPORTED_MODEL_VERSION) {
     return {
       ok: false,
       code: 'unsupported_version',
@@ -213,16 +198,7 @@ export function validateSharePayload(raw: string): ShareValidateResult {
     }
   }
 
-  const imported: JsonResult<{
-    name: string;
-    task: TaskId;
-    shape: NetworkShape;
-    weights: Float32Array;
-    fitness: number;
-    design: CreatureDesign;
-    danceMeta?: DanceCurriculumMeta;
-    phaseClockHz?: number;
-  }> = importModelJson(raw);
+  const imported = importModelJson(raw);
 
   if (!imported.ok) {
     return {
@@ -244,22 +220,14 @@ export function validateSharePayload(raw: string): ShareValidateResult {
     };
   }
 
-  // Re-serialize through the parsed object to keep a stable store payload.
+  // Keep the importer's validated metadata, including specialist and replay settings.
+  const { weights: _decodedWeights, ...fields } = imported.value;
   const model: ModelExport = {
+    ...fields,
     kind: 'freshstart-model',
-    version: SHARE_SUPPORTED_MODEL_VERSION,
-    name: imported.value.name.slice(0, SHARE_MAX_NAME_LENGTH),
-    task: imported.value.task,
-    shape: { ...imported.value.shape },
+    version: data.version,
+    name: fields.name.slice(0, SHARE_MAX_NAME_LENGTH),
     weightsB64: data.weightsB64,
-    fitness: imported.value.fitness,
-    design: imported.value.design,
-    ...(imported.value.danceMeta
-      ? { danceMeta: { ...imported.value.danceMeta } }
-      : {}),
-    ...(typeof imported.value.phaseClockHz === 'number'
-      ? { phaseClockHz: imported.value.phaseClockHz }
-      : {}),
   };
 
   return {

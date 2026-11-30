@@ -1,4 +1,5 @@
 import { dirname } from 'node:path';
+import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
@@ -6,7 +7,11 @@ import { solemnShareApiPlugin } from './scripts/vite-share-api-plugin.mts';
 
 const root = dirname(fileURLToPath(import.meta.url));
 
-export default defineConfig({
+export default defineConfig(({ command, mode }) => ({
+  define: {
+    __SOLEMN_BUNDLED_DISCO__: mode !== 'itch' && existsSync(new URL('./public/disco/default-track.mp3', import.meta.url)),
+    __SOLEMN_SHARING__: mode !== 'itch' && (command === 'serve' || mode === 'service' || process.env.VERCEL === '1'),
+  },
   // Relative paths so itch.io (and other zip hosts) can serve from any folder.
   base: './',
   plugins: [react(), solemnShareApiPlugin(root)],
@@ -23,4 +28,4 @@ export default defineConfig({
     port: 3001,
     host: true,
   },
-});
+}));

@@ -1,0 +1,98 @@
+:root {
+  color-scheme: dark;
+  --bg: #0d121a;
+  --panel: #151c27;
+  --panel-border: #2a3545;
+  --text: #e6ebf2;
+  --muted: #8a96a8;
+  --accent: #d4a04a;
+  --btn: #1e2836;
+  --btn-hover: #273244;
+  --font-display: "Fraunces", "Segoe UI", Georgia, serif;
+  --font-ui: "DM Sans", "Segoe UI", system-ui, sans-serif;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  min-height: 100vh;
+  background:
+    radial-gradient(1200px 600px at 20% -10%, rgba(212,160,74,0.12), transparent 55%),
+    radial-gradient(900px 500px at 90% 10%, rgba(70,110,160,0.14), transparent 50%),
+    var(--bg);
+  color: var(--text);
+  font-family: var(--font-ui);
+}
+.share-page {
+  max-width: 520px;
+  margin: 0 auto;
+  padding: 2.25rem 1.25rem 3rem;
+}
+.eyebrow {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.35rem;
+  font-weight: 700;
+}
+.kicker {
+  margin: 0.35rem 0 1rem;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  font-size: 0.72rem;
+}
+h1 {
+  margin: 0.85rem 0 1rem;
+  font-family: var(--font-display);
+  font-size: 2rem;
+  font-weight: 700;
+  line-height: 1.15;
+}
+#preview {
+  display: block;
+  width: 100%;
+  max-width: 420px;
+  height: auto;
+  border: 1px solid var(--panel-border);
+  border-radius: 10px;
+  background: #0c121c;
+}
+.stats { margin: 0; display: grid; gap: 0.55rem; }
+.stats > div {
+  display: grid;
+  grid-template-columns: 9.5rem 1fr;
+  gap: 0.75rem;
+  padding: 0.45rem 0;
+  border-bottom: 1px solid rgba(42,53,69,0.85);
+}
+dt { margin: 0; color: var(--muted); font-size: 0.85rem; }
+dd { margin: 0; font-size: 0.95rem; }
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  margin: 1.35rem 0 0.85rem;
+}
+.btn {
+  appearance: none;
+  border: 1px solid var(--panel-border);
+  background: var(--btn);
+  color: var(--text);
+  border-radius: 8px;
+  padding: 0.65rem 1rem;
+  font: inherit;
+  font-weight: 500;
+  text-decoration: none;
+  cursor: pointer;
+}
+.btn:hover { background: var(--btn-hover); }
+.btn.primary {
+  border-color: rgba(212,160,74,0.65);
+  background: rgba(212,160,74,0.16);
+}
+.hint, .error-msg, .status {
+  color: var(--muted);
+  font-size: 0.9rem;
+  line-height: 1.45;
+}
+.error-msg { color: #e2a0a0; }
+.status[data-kind="error"] { color: #e2a0a0; }

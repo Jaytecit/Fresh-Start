@@ -13,7 +13,7 @@ import {
 } from './shareValidate';
 
 export type CreateShareResult =
-  | { ok: true; id: string; url: string; listed: boolean }
+  | { ok: true; id: string; url: string; listed: boolean; listingPending: boolean }
   | { ok: false; error: string };
 
 export type FetchShareResult =
@@ -42,7 +42,7 @@ export function absoluteShareUrl(id: string, origin = window.location.origin): s
 
 export async function createShare(
   modelJson: string,
-  opts?: { listPublic?: boolean },
+  opts?: { listPublic?: boolean; publicationKey?: string },
 ): Promise<CreateShareResult> {
   const validated = validateSharePayload(modelJson);
   if (!validated.ok) {
@@ -56,6 +56,7 @@ export async function createShare(
       body: JSON.stringify({
         model: JSON.parse(validated.raw) as unknown,
         listPublic,
+        publicationKey: opts?.publicationKey,
       }),
     });
     if (!res.ok) {
@@ -74,6 +75,7 @@ export async function createShare(
       id?: string;
       url?: string;
       listed?: boolean;
+      listingPending?: boolean;
     };
     if (typeof body.id !== 'string' || !isValidShareId(body.id)) {
       return { ok: false, error: 'The creature could not be shared.' };
@@ -86,7 +88,8 @@ export async function createShare(
       ok: true,
       id: body.id,
       url,
-      listed: body.listed === true || listPublic,
+      listed: body.listed === true,
+      listingPending: body.listingPending === true,
     };
   } catch (err) {
     console.error('[share] create failed', err);

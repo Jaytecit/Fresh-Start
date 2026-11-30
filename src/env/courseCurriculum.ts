@@ -2,10 +2,10 @@
  * Course curriculum — progressive spawn/finish windows on a base environment.
  * Extends stage training for checkpointed courses (e.g. Gauntlet + authored).
  */
-import { COURSE_MARKER_DEFAULT_H, COURSE_MARKER_DEFAULT_W } from '../brain/constants';
-import { orderedCheckpoints } from '../brain/courseMarkers';
-import { isFeatureEnabled } from '../port/featureFlags';
-import { BUILTIN_GAUNTLET_ENV_ID, gauntletEnv } from './gauntletEnv';
+import { COURSE_MARKER_DEFAULT_H, COURSE_MARKER_DEFAULT_W } from '../brain/constants.js';
+import { orderedCheckpoints } from '../brain/courseMarkers.js';
+import { isFeatureEnabled } from '../port/featureFlags.js';
+import { BUILTIN_GAUNTLET_ENV_ID, gauntletEnv } from './gauntletEnv.js';
 import {
   clampSpawn,
   cloneEnvironment,
@@ -15,7 +15,7 @@ import {
   type EnvironmentDesign,
   type EnvCourseMarker,
   type EnvSpawn,
-} from './types';
+} from './types.js';
 
 export interface CourseCurriculumStage {
   id: string;
@@ -109,7 +109,7 @@ function finishPoseForAuthoredStage(
   }
   const order = Math.max(0, Math.floor(stage.finishAt));
   const cps = orderedCheckpoints(env.markers ?? []);
-  const cp = cps.find((m) => (m.order ?? 0) === order) ?? cps[order];
+  const cp = cps.find(m => m.id === stage.id) ?? cps.find(m => (m.order ?? 0) === order) ?? cps[order];
   if (!cp) return null;
   return { x: cp.x, y: cp.y };
 }

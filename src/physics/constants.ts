@@ -184,7 +184,10 @@ export const IDLE_PLANT_Y = PLANT_SLIDE_Y;
 /** @deprecated Use PLANT_SLIDE_BRAKE */
 export const IDLE_PLANT_BRAKE = PLANT_SLIDE_BRAKE;
 
-/** Motor wheel torque scale — applied as addTorque each fixed step. */
+/** Authored / evolved motor-wheel torque range. */
+export const MOTOR_TORQUE_MIN = 8;
+export const MOTOR_TORQUE_MAX = 120;
+/** Motor wheel fallback torque — applied as addTorque each fixed step. */
 export const MOTOR_TORQUE_SCALE = 28;
 
 /** Aero-like coefficients — area lift/drag when structural part type is omitted. */

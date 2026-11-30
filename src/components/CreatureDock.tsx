@@ -26,6 +26,8 @@ interface Props {
   onToolChange: (tool: EditTool) => void;
   editPhysics: boolean;
   collapsed?: boolean;
+  onUndo: () => void;
+  undoDisabled: boolean;
   /** Tool-specific extras (cloth draw, solid strut) + hint + undo/clear. */
   toolsExtras?: ReactNode;
   /** Body options: snap, masses, physics settle. */
@@ -42,6 +44,8 @@ export function CreatureDock({
   onToolChange,
   editPhysics,
   collapsed,
+  onUndo,
+  undoDisabled,
   toolsExtras,
   options,
   inspector,
@@ -59,6 +63,7 @@ export function CreatureDock({
           <button
             type="button"
             className={tool === t ? 'active' : ''}
+            aria-pressed={tool === t}
             disabled={editPhysics}
             onClick={() => onToolChange(t)}
           >
@@ -73,9 +78,7 @@ export function CreatureDock({
     return (
       <div className="dock-summary">
         {toolButtons}
-        <span className="dock-summary-stats">
-          {editPhysics ? 'Physics settle' : `Tool · ${tool}`}
-        </span>
+        <button type="button" disabled={undoDisabled} onClick={onUndo}>Undo</button>
       </div>
     );
   }
@@ -94,9 +97,9 @@ export function CreatureDock({
         </div>
         <div className="creature-dock-col creature-dock-inspect">
           <h3 className="subhead">Inspect</h3>
-          {inspector ?? (
+          <fieldset className="studio-fieldset" disabled={editPhysics}>{inspector ?? (
             <p className="hint muted">Select a joint, bone, or muscle.</p>
-          )}
+          )}</fieldset>
         </div>
         {files && (
           <div className="creature-dock-col creature-dock-files">{files}</div>

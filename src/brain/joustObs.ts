@@ -13,7 +13,7 @@ import {
 } from './observations';
 
 /** Jousting observation pack version — bump when channel layout changes. */
-export const JOUST_OBS_PACK_VERSION = 2;
+export { JOUST_OBS_PACK_VERSION } from './constants.js';
 /** Opponent / lance suffix after the locomotion prefix. */
 export const JOUST_OBS_SUFFIX = 14;
 export const JOUST_OBS_COUNT = OBS_COUNT + JOUST_OBS_SUFFIX;

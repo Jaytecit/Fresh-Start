@@ -12,13 +12,18 @@ import { emptyMetrics } from '../src/brain/taskScore.ts';
 import { createRng } from '../src/brain/network.ts';
 import {
   applyMorphToDesign,
+  clampMorphGenes,
   mutateMorphGenes,
   zeroMorphGenes,
 } from '../src/creature/morphGenes.ts';
-import { SIMPLE_HOPPER } from '../src/creature/presets.ts';
+import { MOTOR_CART, SIMPLE_HOPPER } from '../src/creature/presets.ts';
 import { cloneDesign } from '../src/creature/types.ts';
 import { gauntletEnv } from '../src/env/gauntletEnv.ts';
-import { FIXED_DT } from '../src/physics/constants.ts';
+import {
+  FIXED_DT,
+  MOTOR_TORQUE_MAX,
+  MOTOR_TORQUE_MIN,
+} from '../src/physics/constants.ts';
 import { Simulation } from '../src/sim/simulation.ts';
 import { isFeatureEnabled } from '../src/port/featureFlags.ts';
 import {
@@ -123,6 +128,27 @@ async function main() {
   }
   if (decoded.joints.length !== SIMPLE_HOPPER.joints.length) {
     throw new Error('morph must preserve joint topology');
+  }
+
+  const motorMorph = zeroMorphGenes(MOTOR_CART);
+  const authoredMotorStrength = MOTOR_CART.joints.find(
+    (j) => j.isWheel,
+  )?.motorStrength;
+  const decodedMotor = applyMorphToDesign(MOTOR_CART, motorMorph);
+  if (
+    decodedMotor.joints.find((j) => j.isWheel)?.motorStrength !==
+    authoredMotorStrength
+  ) {
+    throw new Error('morph must preserve authored motor torque');
+  }
+  motorMorph.motorStrength[0] = MOTOR_TORQUE_MAX + 1;
+  motorMorph.motorStrength[1] = MOTOR_TORQUE_MIN - 1;
+  const clampedMotor = clampMorphGenes(motorMorph);
+  if (
+    clampedMotor.motorStrength[0] !== MOTOR_TORQUE_MAX ||
+    clampedMotor.motorStrength[1] !== MOTOR_TORQUE_MIN
+  ) {
+    throw new Error('morph motor torque must use the editor torque range');
   }
 
   const sim = new Simulation();

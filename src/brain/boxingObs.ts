@@ -12,7 +12,7 @@ import {
 } from './observations';
 
 /** Boxing observation pack version — bump when channel layout changes. */
-export const BOXING_OBS_PACK_VERSION = 3;
+export { BOXING_OBS_PACK_VERSION } from './constants.js';
 /** Opponent / glove suffix after the locomotion prefix. */
 export const BOXING_OBS_SUFFIX = 12;
 export const BOXING_OBS_COUNT = OBS_COUNT + BOXING_OBS_SUFFIX;

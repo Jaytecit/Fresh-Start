@@ -10,21 +10,23 @@ Inspired by [Evolution by Keiwan](https://keiwando.com/evolution/).
 
 | Area | What it’s for |
 | --- | --- |
-| **Build** | Draw a body: place joints, connect bones (including solid struts), add muscles, decorate with body parts / eyes / cloth. |
+| **Build** | Draw joints, bones and muscles, decorate the body, or save a selected assembly in the inspector and insert it into another build. |
 | **Library** | Browse **Bodies**, **Trained**, and **Public creations**. **Back to sandbox** returns to your last sandbox mode. |
-| **Train** | Pick a goal and environment, then **Evolve** a brain. Watch a pack of try-outs, play the best, **Save trained**. |
+| **Train** | Pick a goal and course, evolve a brain, play the winner, or compare it with zero drive on the same course and obstacle variations. **Save trained** keeps the winner locally. |
 | **Course** | Author flat ground, hills, obstacles, launch pads, score regions, and course markers for practice. |
-| **Skill / Goal / Environment strip** | Switch skill areas (walk, jump, fly, motor, boxing, jousting, free, disco) and the training course without leaving the main view. |
+| **Change setup** | Choose the skill, goal, body, controller and training course. The canvas transport keeps the active tools within reach. **Inspector** opens the detailed controls. |
 | **Disco** | When Skill is Disco, the Train tab becomes **Disco**. Load music, route bands to muscles, record / learn dances, run multi-dancer slots. |
 | **Trophies** | Collect secret goals unlocked while experimenting. |
 | **Combat** | Race, boxing, or joust. Pick corners (this workspace, library trained, or a house dummy) under the canvas. |
+
+A new workspace opens in Build. **Try Pipit** opens the supplied walker in Train. For a direct entry, append `?view=tutorial` for the lightweight tutorial, `?experiment=pipit` for the walker demonstration, or `?workshop=pipit` to edit and train it.
 
 **Tip:** Brace limbs with triangles. Long floppy chains tend to pancake under gravity.
 
 ## Quick start
 
 ```bat
-start.bat
+Solemn.bat
 ```
 
 Or:
@@ -36,11 +38,15 @@ npm run dev
 
 Open **http://localhost:3001/**.
 
+### Pipit walking experiment
+
+Open **Watch Pipit walk the proving ground** in Tutorial. Press **Walk** to replay the trained two-legged walker, or choose **Zero drive** for a comparison. **Open Pipit in the sandbox** loads the body, brain and editable course into Train. The [bridge and curriculum guide](docs/WALKER.md) covers agent control, retraining and the measured limits of the gait.
+
 ### First session
 
 See the short starter guide: [`docs/TUTORIAL.md`](./docs/TUTORIAL.md).
 
-1. Open **Build** and load a preset (e.g. Simple Hopper), or draw your own.
+1. Open **Build** and draw joints, connect bones, then connect two bones with a muscle. This workspace's preset and bundled-body catalogs are intentionally empty; you can also import a saved body.
 2. Use the strip above the canvas to pick a **Skill**, **Goal**, and **Environment**.
 3. Switch to **Train**, press **Evolve**, then **Play best** when a run finishes.
 4. **Save trained** from the Train dock; browse **Bodies** and **Trained** in **Library**.

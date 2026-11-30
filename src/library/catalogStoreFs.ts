@@ -1,7 +1,8 @@
 /**
  * C7 — Local filesystem catalog store (Vite dev + smoke tests).
  */
-import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile } from 'node:fs/promises';
+import { publishFileOnce } from '../../api/_lib/immutableFile';
 import { join } from 'node:path';
 import {
   isGalleryEntry,
@@ -24,11 +25,7 @@ export async function writeCatalogFs(
 ): Promise<void> {
   if (!isValidShareId(entry.id)) throw new Error('invalid share id');
   await ensureCatalogDir(dir);
-  await writeFile(
-    catalogFilePath(dir, entry.id),
-    JSON.stringify(entry),
-    'utf8',
-  );
+  await publishFileOnce(catalogFilePath(dir, entry.id), JSON.stringify(entry));
 }
 
 export async function readCatalogFs(

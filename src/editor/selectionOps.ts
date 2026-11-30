@@ -7,6 +7,8 @@ import { cloneAppearance, emptyAppearance, type AppearanceRig } from '../appeara
 import {
   cloneDesign,
   nextId,
+  slidingGuideRingIds,
+  withSlidingGuideRings,
   type BoneDef,
   type CreatureDesign,
   type JointDef,
@@ -205,10 +207,12 @@ export function moveSelection(
 ): CreatureDesign {
   if (jointIds.length === 0 || (dx === 0 && dy === 0)) return design;
   const set = new Set(jointIds);
+  const lowest = design.joints.reduce((y, joint) => set.has(joint.id) ? Math.min(y, joint.y) : y, Infinity);
+  const deltaY = Math.max(dy, SELECTION_MIN_JOINT_Y - lowest);
   return {
     ...design,
     joints: design.joints.map((j) =>
-      set.has(j.id) ? { ...j, x: j.x + dx, y: clampJointY(j.y + dy) } : j,
+      set.has(j.id) ? { ...j, x: j.x + dx, y: j.y + deltaY } : j,
     ),
   };
 }
@@ -316,11 +320,13 @@ function appendRemappedAppearance(
   boneMap: Map<number, number>,
   jointIds: number[],
   flipX: boolean,
+  destination: AppearanceRig | undefined,
+  offset: { x: number; y: number },
 ): AppearanceRig | undefined {
-  if (!appearance) return undefined;
+  if (!appearance) return destination;
   const jointSet = new Set(jointIds);
   const boneSet = new Set(boneMap.keys());
-  const next = cloneAppearance(appearance) ?? emptyAppearance();
+  const next = cloneAppearance(destination) ?? emptyAppearance();
   const eyes = (appearance.googlyEyes ?? [])
     .filter((e) => jointSet.has(e.jointId))
     .map((e) => {
@@ -390,16 +396,17 @@ function appendRemappedAppearance(
         id: `${g.id}-copy-${Date.now().toString(36)}`,
         originX: flipX
           ? -(g.originX + (g.cols - 1) * g.cellSize)
-          : g.originX,
+          : g.originX + offset.x,
+        originY: g.originY + offset.y,
         pins,
       };
     })
     .filter((g): g is NonNullable<typeof g> => g != null);
   return {
     ...next,
-    googlyEyes: [...(appearance.googlyEyes ?? []), ...eyes],
-    bodyParts: [...(appearance.bodyParts ?? []), ...parts],
-    cloth: [...(appearance.cloth ?? []), ...cloth],
+    googlyEyes: [...(next.googlyEyes ?? []), ...eyes],
+    bodyParts: [...(next.bodyParts ?? []), ...parts],
+    cloth: [...(next.cloth ?? []), ...cloth],
   };
 }
 
@@ -408,17 +415,18 @@ function cloneSubgraph(
   jointIds: number[],
   mapJoint: (j: JointDef) => JointDef,
   flipAppearanceX: boolean,
+  destination: CreatureDesign = design,
 ): { design: CreatureDesign; newJointIds: number[] } {
-  if (jointIds.length === 0) return { design, newJointIds: [] };
+  if (jointIds.length === 0) return { design: destination, newJointIds: [] };
   const src = cloneDesign(design);
   const set = new Set(jointIds);
   const srcJoints = src.joints.filter((j) => set.has(j.id));
-  if (srcJoints.length === 0) return { design, newJointIds: [] };
+  if (srcJoints.length === 0) return { design: destination, newJointIds: [] };
 
   const bones = containedBones(src, jointIds);
   const muscles = containedMuscles(src, jointIds);
 
-  const newJointIds = allocateIds(src.joints, srcJoints.length);
+  const newJointIds = allocateIds(destination.joints, srcJoints.length);
   const jointMap = new Map<number, number>();
   srcJoints.forEach((j, i) => jointMap.set(j.id, newJointIds[i]));
 
@@ -427,17 +435,21 @@ function cloneSubgraph(
     return { ...mapped, id: newJointIds[i] };
   });
 
-  const newBoneIds = allocateIds([...src.bones], bones.length);
+  const newBoneIds = allocateIds(destination.bones, bones.length);
   const boneMap = new Map<number, number>();
   bones.forEach((b, i) => boneMap.set(b.id, newBoneIds[i]));
-  const newBones: BoneDef[] = bones.map((b, i) => ({
+  const newBones: BoneDef[] = bones.map((b, i) => withSlidingGuideRings({
     ...b,
     id: newBoneIds[i],
     startJointId: jointMap.get(b.startJointId)!,
     endJointId: jointMap.get(b.endJointId)!,
-  }));
+  }, slidingGuideRingIds(b)
+    .map((id) => jointMap.get(id))
+    // A copied subgraph must never constrain itself to the original assembly.
+    // Bearings outside the selection remain with the original through-bone.
+    .filter((id): id is number => id !== undefined)));
 
-  const newMuscleIds = allocateIds([...src.muscles], muscles.length);
+  const newMuscleIds = allocateIds(destination.muscles, muscles.length);
   const newMuscles: MuscleDef[] = muscles.map((m, i) => ({
     ...m,
     id: newMuscleIds[i],
@@ -447,20 +459,50 @@ function cloneSubgraph(
 
   return {
     design: {
-      ...src,
-      joints: [...src.joints, ...newJoints],
-      bones: [...src.bones, ...newBones],
-      muscles: [...src.muscles, ...newMuscles],
+      ...destination,
+      joints: [...destination.joints, ...newJoints],
+      bones: [...destination.bones, ...newBones],
+      muscles: [...destination.muscles, ...newMuscles],
       appearance: appendRemappedAppearance(
         src.appearance,
         jointMap,
         boneMap,
         jointIds,
         flipAppearanceX,
+        destination.appearance,
+        { x: newJoints[0].x - srcJoints[0].x, y: newJoints[0].y - srcJoints[0].y },
       ),
     },
     newJointIds,
   };
+}
+
+export function extractAssembly(body: CreatureDesign, ids: number[], name: string): CreatureDesign {
+  const empty = { ...body, name, joints: [], bones: [], muscles: [], appearance: undefined };
+  return cloneSubgraph(body, ids, joint => joint, false, empty).design;
+}
+
+export function insertAssembly(body: CreatureDesign, assembly: CreatureDesign) {
+  if (!assembly.joints.length) return { design: body, newJointIds: [] };
+  const left = Math.min(...assembly.joints.map(joint => joint.x));
+  const dx = body.joints.length ? Math.max(...body.joints.map(joint => joint.x)) + 1 - left : 0;
+  const used = new Set(body.muscles.map(m => m.driveGroup).filter((g): g is number => typeof g === 'number'));
+  const groups = new Map<number, number>();
+  const muscles = assembly.muscles.map(muscle => {
+    if (!muscle.driveGroup) return muscle;
+    if (!groups.has(muscle.driveGroup)) {
+      let group = muscle.driveGroup;
+      if (used.has(group)) {
+        group = 1;
+        while (used.has(group)) group++;
+      }
+      used.add(group);
+      groups.set(muscle.driveGroup, group);
+    }
+    return { ...muscle, driveGroup: groups.get(muscle.driveGroup) };
+  });
+  return cloneSubgraph({ ...assembly, muscles }, assembly.joints.map(j => j.id),
+    joint => ({ ...joint, x: joint.x + dx }), false, body);
 }
 
 export function duplicateSelection(

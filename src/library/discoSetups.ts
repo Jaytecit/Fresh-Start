@@ -29,11 +29,14 @@ import {
   type DiscoPuppetMode,
 } from '../physics/constants';
 import { clampDiscoBallPos } from '../sim/discoFx';
-import { decodeWeights, encodeWeights } from './savedModels';
+import { decodeWeights, encodeWeights } from './weightEncoding';
+import { importCreatureJson, isNetworkShape } from './jsonIO';
+import { nonFiniteNumberPath } from './importValidation';
 
 export const DISCO_SETUP_VERSION = 1 as const;
 export const DISCO_SETUP_SLOT_COUNT = 6;
 
+import { readLibrary, writeLibrary } from './libraryStore';
 const STORAGE_KEY = 'freshstart_disco_setups_v1';
 const MAX_SETUPS = 40;
 
@@ -172,18 +175,9 @@ function parseAuto(raw: unknown): DiscoAutoFlags {
 }
 
 function parseDesign(raw: unknown): CreatureDesign | null {
-  if (!isRecord(raw)) return null;
-  if (!Array.isArray(raw.joints) || !Array.isArray(raw.bones) || !Array.isArray(raw.muscles)) {
-    return null;
-  }
-  if (typeof raw.name !== 'string') return null;
-  try {
-    return cloneDesign(raw as unknown as CreatureDesign);
-  } catch {
-    return null;
-  }
+  const imported = importCreatureJson(JSON.stringify(raw));
+  return imported.ok ? imported.value : null;
 }
-
 function parseSlot(raw: unknown): DiscoSetupSlot | null {
   if (raw === null) return null;
   if (!isRecord(raw)) return null;
@@ -212,32 +206,13 @@ function parseSlots(raw: unknown): (DiscoSetupSlot | null)[] {
   return out;
 }
 
-function parseShape(raw: unknown): NetworkShape | null {
-  if (!isRecord(raw)) return null;
-  const {
-    inputCount,
-    hiddenCount,
-    outputCount,
-    weightCount,
-  } = raw;
-  if (
-    typeof inputCount !== 'number' ||
-    typeof hiddenCount !== 'number' ||
-    typeof outputCount !== 'number' ||
-    typeof weightCount !== 'number'
-  ) {
-    return null;
-  }
-  return { inputCount, hiddenCount, outputCount, weightCount };
-}
-
 function parseDanceBrain(raw: unknown): DiscoSetupDanceBrain | undefined {
   if (!isRecord(raw)) return undefined;
-  const shape = parseShape(raw.shape);
-  if (!shape || typeof raw.weightsB64 !== 'string') return undefined;
+  const shape = raw.shape;
+  if (!isNetworkShape(shape) || !Number.isFinite(raw.fitness) || typeof raw.weightsB64 !== 'string') return undefined;
   try {
     const weights = decodeWeights(raw.weightsB64);
-    if (weights.length !== shape.weightCount) return undefined;
+    if (weights.length !== shape.weightCount || !weights.every(Number.isFinite)) return undefined;
   } catch {
     return undefined;
   }
@@ -298,35 +273,21 @@ function parseSetup(raw: unknown): DiscoSetup | null {
   return setup;
 }
 
-function readAll(): DiscoSetup[] {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return [];
-    return parsed
-      .map(parseSetup)
-      .filter((s): s is DiscoSetup => s !== null)
-      .sort((a, b) => b.createdAt - a.createdAt);
-  } catch {
-    return [];
-  }
+function readAll(forUpdate = false): DiscoSetup[] {
+  return readLibrary<unknown>(STORAGE_KEY, forUpdate).map(parseSetup)
+    .filter((setup): setup is DiscoSetup => setup !== null)
+    .sort((a, b) => b.createdAt - a.createdAt);
 }
 
 function writeAll(setups: DiscoSetup[]): void {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(setups.slice(0, MAX_SETUPS)));
-  } catch {
-    /* ignore quota */
-  }
+  writeLibrary(STORAGE_KEY, setups.slice(0, MAX_SETUPS));
 }
-
 export function loadDiscoSetups(): DiscoSetup[] {
   return readAll();
 }
 
 export function deleteDiscoSetup(id: string): void {
-  writeAll(readAll().filter((s) => s.id !== id));
+  writeAll(readAll(true).filter((s) => s.id !== id));
 }
 
 /** Build a setup from live Disco state (clones designs). */
@@ -381,7 +342,7 @@ export function captureDiscoSetup(opts: DiscoSetupCapture): DiscoSetup {
 
 /** Upsert by name (replace existing with same name). */
 export function saveDiscoSetup(setup: DiscoSetup): DiscoSetup {
-  const list = readAll().filter(
+  const list = readAll(true).filter(
     (s) => s.name !== setup.name && s.id !== setup.id,
   );
   list.unshift(setup);
@@ -403,6 +364,26 @@ export function parseDiscoSetupJson(json: string): DiscoSetup {
   const setup = parseSetup(data);
   if (!setup) {
     throw new Error('Not a Solemn Sandbox disco setup v1');
+  }
+  if (!isRecord(data) || nonFiniteNumberPath(data) || !Array.isArray(data.slots) ||
+      data.slots.length > DISCO_SETUP_SLOT_COUNT || data.slots.some((slot, i) => slot !== null && !setup.slots[i]) ||
+      (data.danceBrain !== undefined && !setup.danceBrain)) {
+    throw new Error('Invalid dancers or controller in this Disco setup.');
+  }
+  for (const [field, defaults] of Object.entries({ gains: DEFAULT_DISCO_REACTIVITY, motion: DEFAULT_DISCO_MOTION, auto: DEFAULT_DISCO_AUTO })) {
+    const group = data[field];
+    if (group === undefined) continue;
+    if (!isRecord(group) || Object.entries(defaults).some(([key, fallback]) =>
+      key in group && typeof group[key] !== typeof fallback)) throw new Error(`Invalid Disco ${field}.`);
+  }
+  if (data.puppetMode !== undefined && !isPuppetMode(data.puppetMode)) throw new Error('Invalid puppet mode.');
+  if (data.routing !== undefined) {
+    if (!isRecord(data.routing)) throw new Error('Invalid Disco routing.');
+    for (const target of Object.values(data.routing)) {
+      if (!isRecord(target) || !['auto', 'muscle', 'group'].includes(String(target.kind)) ||
+          (target.kind === 'muscle' && !Number.isSafeInteger(target.muscleId)) ||
+          (target.kind === 'group' && !Number.isSafeInteger(target.group))) throw new Error('Invalid Disco routing.');
+    }
   }
   return setup;
 }

@@ -65,7 +65,7 @@ function buildStatusPills(flags: StripStatusFlags | undefined): StatusPill[] {
       key: 'morph',
       label: 'Evolve body traits',
       tip:
-        'Soft morph is on (Train sidebar). Training mutates mass, length, aero, and wheel torque with the brain — Play best uses your authored body, so results can diverge.',
+        'Training varies mass, limb length, aerodynamics and wheel torque. Play best restores the body that earned the winning score.',
     });
   }
   if (flags.structuralMorph) {
@@ -73,7 +73,7 @@ function buildStatusPills(flags: StripStatusFlags | undefined): StatusPill[] {
       key: 'structure',
       label: 'Evolve structure',
       tip:
-        'Structural morph is on. Training can grow or prune joints, bones, and muscles; the brain pads to a fixed max layout.',
+        'Training can add or remove joints, bones and muscles. The winning controller keeps the actuators it used during evaluation.',
     });
   }
   if (flags.messyBodies) {
@@ -195,19 +195,18 @@ export function ContextStrip({
           >
             <span className="context-strip-label">Skill</span>
           </HelpTip>
-          <div className="skill-tabs context-strip-skill-tabs" role="tablist">
+          <div className="skill-tabs context-strip-skill-tabs" role="group" aria-label="Skill">
             {skillIds.map((id) => (
               <button
                 key={id}
                 type="button"
-                role="tab"
-                aria-selected={skill === id}
+                aria-pressed={skill === id}
                 className={skill === id ? 'active' : ''}
                 style={
                   skill === id
                     ? {
                         borderColor: SKILLS[id].accent,
-                        color: SKILLS[id].accent,
+                        color: 'var(--text)',
                       }
                     : undefined
                 }

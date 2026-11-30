@@ -1,5 +1,7 @@
 /** Brain tick rate (Keiwan ≈ 30 Hz). Physics stays at FIXED_DT (60 Hz). */
 export const BRAIN_HZ = 30;
+export const BOXING_OBS_PACK_VERSION = 3;
+export const JOUST_OBS_PACK_VERSION = 2;
 /** Optional faster control rate — one brain eval per physics step. */
 export const BRAIN_HZ_FAST = 60;
 export type BrainHz = typeof BRAIN_HZ | typeof BRAIN_HZ_FAST;
@@ -36,7 +38,14 @@ export function formatPhaseClockHz(hz: number): string {
  * Angles from +X toward +Y (up): forward, forward-up, forward-down, steep-down, down.
  */
 export const RAYCAST_RAY_COUNT = 5;
-export const RAYCAST_OBS_COUNT = OBS_COUNT + RAYCAST_RAY_COUNT;
+/** Older saved brains contain only the five physical-distance whiskers. */
+export const LEGACY_RAYCAST_OBS_COUNT = OBS_COUNT + RAYCAST_RAY_COUNT;
+/** Reward, penalty, and landing presence for each physical ray. */
+export const RAYCAST_ZONE_KIND_COUNT = 3;
+export const RAYCAST_ZONE_OBS_COUNT =
+  RAYCAST_RAY_COUNT * RAYCAST_ZONE_KIND_COUNT;
+export const RAYCAST_OBS_COUNT =
+  LEGACY_RAYCAST_OBS_COUNT + RAYCAST_ZONE_OBS_COUNT;
 /** Max cast length (m). Hit distance is normalized by this (miss → 1). */
 export const RAYCAST_MAX_DIST = 8;
 /** Lift ray origin above mean joint Y so down-rays clear foot colliders. */
@@ -49,6 +58,14 @@ export const RAYCAST_ANGLES_RAD = [
   -Math.PI / 3,
   -Math.PI / 2,
 ] as const;
+
+/** True for both current semantic-ray brains and legacy physical-only brains. */
+export function isRaycastObservationCount(inputCount: number): boolean {
+  return (
+    inputCount === RAYCAST_OBS_COUNT ||
+    inputCount === LEGACY_RAYCAST_OBS_COUNT
+  );
+}
 
 /**
  * Divisors to keep inputs roughly O(1).

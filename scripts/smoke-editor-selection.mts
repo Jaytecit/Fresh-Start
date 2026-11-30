@@ -7,6 +7,9 @@ import {
   containedBones,
   containedMuscles,
   duplicateSelection,
+  extractAssembly,
+  insertAssembly,
+  moveSelection,
   mirrorDuplicateSelection,
   rotateSelection,
   scaleSelection,
@@ -22,6 +25,9 @@ import {
   snapRampEndpoint,
 } from '../src/env/rampDraw.ts';
 import { flatGroundEnv, type EnvironmentDesign } from '../src/env/types.ts';
+import { addCheckpointAt, buildCurriculumFromMarkers, ensureCourseGates, reconcileMarkerStages } from '../src/env/courseAuthoring.ts';
+import { deleteSelectables, duplicateSelection as duplicateGates, moveSelection as moveCourseSelection } from '../src/env/envSelectionOps.ts';
+import { applyCourseCurriculumStage, courseCurriculumFromAuthored } from '../src/env/courseCurriculum.ts';
 
 function assert(cond: boolean, msg: string): void {
   if (!cond) throw new Error(msg);
@@ -47,10 +53,47 @@ function sampleDesign(): CreatureDesign {
   };
 }
 
+function assertAssemblyAndGateEdits(d: CreatureDesign, ids: number[]) {
+  const upright = { ...d, joints: [{ id: 1, x: 0, y: 1 }, { id: 2, x: 0, y: 3 }] };
+  const floor = moveSelection(upright, [1, 2], 1, -8);
+  assert(nearly(floor.joints[1].y - floor.joints[0].y, 2), 'group retains its bone length at floor');
+  assert(nearly(upright.joints[0].y, 1) && nearly(upright.joints[1].y, 3), 'Undo base is intact');
+  const decorated: CreatureDesign = { ...d, muscles: d.muscles.map(m => ({ ...m, driveGroup: 1 })),
+    appearance: { version: 1, googlyEyes: [{ jointId: 1 }], bodyParts: [{ assetId: 'ear', boneId: 1 }] } };
+  const limb = extractAssembly(decorated, ids, 'Test limb');
+  const inserted = insertAssembly(decorated, JSON.parse(JSON.stringify(limb)));
+  assert(inserted.design.joints.length === 6 && inserted.newJointIds.every(id => !ids.includes(id)), 'insert allocates joint IDs');
+  const addedBones = inserted.design.bones.slice(d.bones.length);
+  assert(addedBones.every(b => inserted.newJointIds.includes(b.startJointId) && inserted.newJointIds.includes(b.endJointId)), 'assembly bone attachments');
+  const addedMuscle = inserted.design.muscles.at(-1)!;
+  assert(addedMuscle.driveGroup !== 1 && addedBones.some(b => b.id === addedMuscle.startBoneId) &&
+    addedBones.some(b => b.id === addedMuscle.endBoneId), 'inserted actuator uses copied bones and its own drive group');
+  assert(addedBones.some(b => b.id === inserted.design.appearance?.bodyParts.at(-1)?.boneId), 'inserted sprite follows new bone');
+  let env = ensureCourseGates(flatGroundEnv());
+  for (const x of [7.5, 13, 18.5]) env = addCheckpointAt(env, x);
+  env.curriculum = buildCurriculumFromMarkers(env)!;
+  const checkpoints = env.markers!.filter(m => m.kind === 'checkpoint');
+  const grouped = moveCourseSelection(env, [{ kind: 'marker', id: checkpoints[0].id }, { kind: 'spawn' }], 10, 0);
+  assert(grouped.markers!.find(m => m.id === checkpoints[0].id)!.x === checkpoints[0].x + 10 &&
+    grouped.spawn!.x === (env.spawn?.x ?? 0) + 10, 'marker and spawn receive the same group translation');
+  const removed = reconcileMarkerStages(env, deleteSelectables(env, [{ kind: 'marker', id: checkpoints[0].id }]));
+  const dup = duplicateGates(removed, [{ kind: 'marker', id: checkpoints[1].id }]);
+  const rebuilt = reconcileMarkerStages(removed, dup.env);
+  for (const current of [removed, rebuilt]) {
+    const gates = current.markers!.filter(m => m.kind === 'checkpoint').sort((a,b) => a.order! - b.order!);
+    const lessons = courseCurriculumFromAuthored(current)!;
+    assert(lessons.stages.length === gates.length + 1, 'one lesson for each surviving gate and the finish');
+    assert(gates.every((m,i) => m.order === i && lessons.stages[i].id === m.id && lessons.stages[i].finishX === m.x), 'stable checkpoint targets');
+    const full = applyCourseCurriculumStage(lessons, gates.length);
+    assert(full.markers!.filter(m => m.kind === 'checkpoint').length === gates.length, 'all remaining checkpoints retained in full course');
+  }
+
+}
+
 function main(): void {
   const d = sampleDesign();
   const ids = [1, 2, 3];
-
+  assertAssemblyAndGateEdits(d, ids);
   assert(containedBones(d, ids).length === 2, 'all bones contained');
   assert(containedMuscles(d, ids).length === 1, 'muscle contained');
   assert(containedBones(d, [1, 2]).length === 1, 'partial bone set');

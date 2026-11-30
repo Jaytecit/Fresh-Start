@@ -22,13 +22,6 @@ export interface SecretGoalEvalInput {
   generation?: number;
 }
 
-function passesAccidentGate(
-  blockedTasks: TaskId[],
-  activeTask: TaskId,
-): boolean {
-  return !blockedTasks.includes(activeTask);
-}
-
 /**
  * Returns newly triggerable secret goal ids (not yet in persistent ledger).
  */
@@ -36,7 +29,7 @@ export function evaluateSecretGoals(input: SecretGoalEvalInput): SecretGoalId[] 
   if (input.episodeSeconds < MIN_EPISODE_SECONDS) return [];
 
   const ledger = loadSecretDiscoveries();
-  const discoveredIds = new Set(Object.keys(ledger));
+  const discoveredIds = new Set(SECRET_GOALS.filter(def => Object.hasOwn(ledger, def.id)).map(def => def.id));
   const priorDiscoveryCount = discoveredIds.size;
 
   const ctx: SecretGoalEvalContext = {
@@ -53,7 +46,8 @@ export function evaluateSecretGoals(input: SecretGoalEvalInput): SecretGoalId[] 
 
   for (const def of SECRET_GOALS) {
     if (discoveredIds.has(def.id)) continue;
-    if (!passesAccidentGate(def.blockedTasks, input.task)) continue;
+    const rule = def.taskRule;
+    if (rule && ('on' in rule ? rule.on !== input.task : rule.outside.includes(input.task))) continue;
     if (!secretEligible(input.design, def)) continue;
     if (!def.check(ctx)) continue;
     pending.push(def.id);

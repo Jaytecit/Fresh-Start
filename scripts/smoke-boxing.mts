@@ -2,6 +2,7 @@
  * K7 smoke: divisions, opponent-only Rapier probes, scoring, and Boxing shapes.
  */
 import assert from 'node:assert/strict';
+import { flatGroundEnv } from '../src/env/types.ts';
 import {
   BOXING_DIVISIONS,
   boxingEligibility,
@@ -364,6 +365,7 @@ function assertBoxingModelCompatibility(): void {
     weights: new Float32Array(shape.weightCount),
     fitness: 1,
     design: UPRIGHT_FIGHTER,
+    environment: flatGroundEnv(),
     boxingMeta: {
       divisionId: 'upright',
       ruleVersion: 1,

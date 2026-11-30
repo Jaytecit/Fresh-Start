@@ -1,7 +1,8 @@
 /**
  * C6 — Local filesystem share store (Vite dev + smoke tests).
  */
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
+import { publishFileOnce } from '../../api/_lib/immutableFile';
 import { join } from 'node:path';
 import { isValidShareId } from './shareIds';
 
@@ -20,7 +21,7 @@ export async function writeShareFs(
 ): Promise<void> {
   if (!isValidShareId(id)) throw new Error('invalid share id');
   await ensureShareDir(dir);
-  await writeFile(shareFilePath(dir, id), json, 'utf8');
+  await publishFileOnce(shareFilePath(dir, id), json);
 }
 
 export async function readShareFs(

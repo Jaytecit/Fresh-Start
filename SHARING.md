@@ -11,7 +11,9 @@ Shared creatures are stored as canonical **`freshstart-model`** JSON (same forma
 | Production (Vercel) | [Vercel Blob](https://vercel.com/docs/storage/vercel-blob) object `shares/{id}.json` (+ optional `catalog/{id}.json`) |
 | Local `npm run dev` | Filesystem under `.data/shares/` and `.data/catalog/` (gitignored) via Vite plugin |
 
-Share IDs are random 12-character alphanumeric strings (not sequential).
+Static and itch builds offer local import, export and replay. Vercel builds enable the sharing service automatically. For another host serving the same API routes, build with `npm run build -- --mode service`.
+
+Current shares use 16-character URL-safe IDs. A retry of the same publication reuses its ID. Earlier share links remain readable.
 
 ```
 Creator → POST /api/share → Blob/FS (optional catalog sidecar)
@@ -50,12 +52,12 @@ Defined in [`src/library/shareLimits.ts`](src/library/shareLimits.ts):
 - Max JSON: **256 KB**
 - Max joints / bones / muscles: 128 / 192 / 256
 - Max NN dims: inputs/hidden/outputs/weights capped; `weightCount` must match MLP layout
-- Supported model `version`: **1**
+- The current codec accepts model versions **1, 2 and 3**. The app exports version 3.
 - Name length ≤ 80
 - Best-effort POST rate limit: 10 / minute / IP (per serverless isolate)
 - Gallery response capped at **100** newest listed entries
 
-Untrusted input is validated on the server by self-contained [`api/_lib/validateShare.ts`](api/_lib/validateShare.ts) (helpers live under `api/_lib` so Vercel does not treat them as separate functions; ESM imports use `.js` extensions). Opening a share in the app still runs the full client path through [`validateSharePayload`](src/library/shareValidate.ts) → [`importModelJson`](src/library/jsonIO.ts). No `eval`, no HTML from names (escaped on the share page).
+Vercel, local development and the browser use the same [sharing validator](src/library/shareValidate.ts) and [model importer](src/library/jsonIO.ts). The preview escapes text in the page and draws the creature from a separate model request using a fixed script.
 
 ## Public creations (C7)
 
@@ -114,6 +116,6 @@ Gallery accounts, likes, leaderboards, fork lineage, private shares, Featured sh
 
 ## Tests
 
-```bash
-npm run smoke:share
-```
+Run `npm run smoke:share` for the store and codec and `npm run smoke:share-http` for local browser coverage of both HTTP handlers.
+
+To exercise a deployed build, run `npm run smoke:hosted-share -- https://YOUR-DEPLOYMENT`. This trains a fresh Pipit, shares the winner with public listing disabled, opens it in a clean browser, compares the original, downloaded and re-exported models, and plays the winner. Pass an existing version-3 Pipit share ID as the second argument to repeat the visitor checks using the same stored creature. For a protected Vercel preview, set `VERCEL_PREVIEW_ACCESS_FILE` to a private file containing its deployment-specific sharing URL.

@@ -3,10 +3,11 @@ import { requestOrigin } from '../_lib/http.js';
 import { isValidShareId } from '../_lib/shareIds.js';
 import {
   renderSharePageHtml,
+  SHARE_PAGE_CSP,
   type SharePageState,
 } from '../_lib/sharePageHtml.js';
 import { loadShareJson } from '../_lib/store.js';
-import { validateShareBody } from '../_lib/validateShare.js';
+import { summarizeShareModel, validateShareBody } from '../_lib/validateShare.js';
 
 export default async function handler(
   req: VercelRequest,
@@ -43,8 +44,7 @@ export default async function handler(
       } else {
         state = {
           kind: 'ok',
-          summary: validated.summary,
-          preview: validated.preview,
+          summary: summarizeShareModel(id, validated.model),
         };
       }
     }
@@ -56,6 +56,8 @@ export default async function handler(
     state,
   });
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.setHeader('Content-Security-Policy', SHARE_PAGE_CSP);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Cache-Control', 'public, max-age=60');
   res.status(state.kind === 'ok' ? 200 : 404).send(html);
 }

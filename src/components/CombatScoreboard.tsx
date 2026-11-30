@@ -152,14 +152,13 @@ export function CombatScoreboard({
       {raceIdle && lastRace && (
         <>
           <h3 className="subhead">Last race</h3>
+          <p>{winnerLine(lastRace.winner)}</p>
           <ul className="stats">
             <li>
               A: {lastRace.fitness[0].toFixed(3)}
-              {lastRace.fitness[0] >= lastRace.fitness[1] ? ' · winner' : ''}
             </li>
             <li>
               B: {lastRace.fitness[1].toFixed(3)}
-              {lastRace.fitness[1] > lastRace.fitness[0] ? ' · winner' : ''}
             </li>
           </ul>
         </>

@@ -4,7 +4,7 @@ itch-upload
 solemn-sandbox-itch.zip
 .DS_Store
 *.local
-# Large bundled disco audio (see public/disco/README.md)
+# Large bundled disco audio (see docs/DISCO_TRACK.md)
 public/disco/*.mp3
 
 .vercel

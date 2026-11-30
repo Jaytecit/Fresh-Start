@@ -598,10 +598,13 @@ export function applyDiscoMotion(
 }
 
 export interface DiscoAudioPlayer {
-  loadFile(file: File): Promise<void>;
+  loadFile(file: File, trackId?: string): Promise<boolean>;
   /** Load a same-origin URL (e.g. bundled /disco/default-track.mp3). */
-  loadUrl(url: string, displayName: string): Promise<void>;
-  play(): void;
+  loadUrl(url: string, displayName: string, signal?: AbortSignal): Promise<boolean>;
+  trackId(): string | null;
+  isLoading(): boolean;
+  removeTrack(id: string): void;
+  play(): Promise<boolean>;
   pause(): void;
   seek(seconds: number): void;
   dispose(): void;
@@ -631,6 +634,8 @@ export function createDiscoAudioPlayer(): DiscoAudioPlayer {
   let audio: HTMLAudioElement | null = null;
   let objectUrl: string | null = null;
   let trackName = '';
+  let trackId: string | null = null;
+  let pending: { id: string | null; cancel: () => void } | null = null;
   let prevSpectrum: Float32Array | null = null;
   let timeDomain: Float32Array | null = null;
   /** Same-frame cache so UI auto + actuator drives share one analysis read. */
@@ -655,11 +660,11 @@ export function createDiscoAudioPlayer(): DiscoAudioPlayer {
       analyser.fftSize = 2048;
       // Slightly less analyser lag so kick transients stay readable.
       analyser.smoothingTimeConstant = 0.55;
+      analyser.connect(ctx.destination);
     }
     if (!source) {
       source = ctx.createMediaElementSource(audio);
       source.connect(analyser);
-      analyser.connect(ctx.destination);
     }
   }
 
@@ -832,58 +837,82 @@ export function createDiscoAudioPlayer(): DiscoAudioPlayer {
     };
   }
 
-  async function attachSrc(src: string, name: string): Promise<void> {
-    trackName = name;
-    if (!audio) audio = new Audio();
-    const el = audio;
-    el.crossOrigin = 'anonymous';
-    el.src = src;
-    await new Promise<void>((resolve, reject) => {
-      const onOk = () => {
-        cleanup();
-        resolve();
-      };
-      const onErr = () => {
-        cleanup();
-        reject(new Error(`Failed to load audio: ${name}`));
-      };
-      const cleanup = () => {
-        el.removeEventListener('loadedmetadata', onOk);
-        el.removeEventListener('error', onErr);
-      };
-      if (el.readyState >= 1) {
-        resolve();
-        return;
-      }
-      el.addEventListener('loadedmetadata', onOk);
-      el.addEventListener('error', onErr);
-    });
-    // dispose() may have run during await (React Strict Mode remount).
-    if (audio !== el) return;
-    el.pause();
-    el.currentTime = 0;
+  function releaseCurrent(): void {
+    audio?.pause();
+    source?.disconnect();
+    source = null;
+    audio?.removeAttribute('src');
+    audio?.load();
+    audio = null;
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+    objectUrl = null;
+    trackName = '';
+    trackId = null;
     resetAnalysis();
-    ensureGraph();
-    if (ctx?.state === 'suspended') await ctx.resume();
+  }
+
+  function attachSrc(src: string, name: string, id: string | null, owned: boolean, signal?: AbortSignal): Promise<boolean> {
+    pending?.cancel();
+    audio?.pause();
+    const candidate = new Audio();
+    candidate.crossOrigin = 'anonymous';
+    candidate.preload = owned ? 'auto' : 'metadata';
+    return new Promise((resolve, reject) => {
+      const cleanup = () => {
+        candidate.removeEventListener('loadedmetadata', loaded);
+        candidate.removeEventListener('error', failed);
+        signal?.removeEventListener('abort', cancel);
+        pending = null;
+      };
+      const discard = () => {
+        cleanup();
+        candidate.removeAttribute('src');
+        candidate.load();
+        if (owned) URL.revokeObjectURL(src);
+      };
+      const cancel = () => { discard(); resolve(false); };
+      const failed = () => { discard(); reject(new Error(`Failed to load audio: ${name}`)); };
+      const loaded = () => {
+        cleanup();
+        releaseCurrent();
+        audio = candidate;
+        objectUrl = owned ? src : null;
+        trackName = name;
+        trackId = id;
+        resolve(true);
+      };
+      pending = { id, cancel };
+      if (signal?.aborted) { cancel(); return; }
+      signal?.addEventListener('abort', cancel, { once: true });
+      candidate.addEventListener('loadedmetadata', loaded);
+      candidate.addEventListener('error', failed);
+      candidate.src = src;
+    });
   }
 
   return {
-    async loadFile(file: File) {
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-      objectUrl = URL.createObjectURL(file);
-      await attachSrc(objectUrl, file.name);
+    loadFile(file, id = undefined) {
+      return attachSrc(URL.createObjectURL(file), file.name, id ?? null, true);
     },
-    async loadUrl(url: string, displayName: string) {
-      if (objectUrl) {
-        URL.revokeObjectURL(objectUrl);
-        objectUrl = null;
+    loadUrl(url, name, signal) {
+      return attachSrc(url, name, null, false, signal);
+    },
+    trackId: () => trackId,
+    isLoading: () => pending !== null,
+    removeTrack(id) {
+      if (pending?.id === id) pending.cancel();
+      if (trackId === id) releaseCurrent();
+    },
+    async play() {
+      const current = audio;
+      if (!current || pending) return false;
+      try {
+        ensureGraph();
+        await Promise.all([ctx?.resume(), current.play()]);
+        return audio === current && !pending && !current.paused;
+      } catch {
+        return false;
       }
-      await attachSrc(url, displayName);
-    },
-    play() {
-      ensureGraph();
-      void ctx?.resume();
-      void audio?.play();
     },
     pause() {
       audio?.pause();
@@ -894,9 +923,8 @@ export function createDiscoAudioPlayer(): DiscoAudioPlayer {
       audio.currentTime = Math.max(0, Math.min(seconds, max));
     },
     dispose() {
-      audio?.pause();
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-      objectUrl = null;
+      pending?.cancel();
+      releaseCurrent();
       try {
         source?.disconnect();
         analyser?.disconnect();
@@ -913,7 +941,7 @@ export function createDiscoAudioPlayer(): DiscoAudioPlayer {
       return !!audio && !audio.paused && !audio.ended;
     },
     hasTrack() {
-      return !!audio?.src;
+      return audio !== null;
     },
     duration() {
       return audio?.duration || 0;

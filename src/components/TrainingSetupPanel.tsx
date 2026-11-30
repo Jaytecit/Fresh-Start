@@ -28,6 +28,7 @@ interface Props {
   knobs: GaKnobSet;
   disabled: boolean;
   savedBrainOptions: { id: string; name: string }[];
+  savedSeedPreview?: string;
   onChange: (next: GaKnobSet) => void;
   /** Show schedule toggles. */
   showSchedules?: boolean;
@@ -75,6 +76,7 @@ export function TrainingSetupPanel({
   knobs,
   disabled,
   savedBrainOptions,
+  savedSeedPreview,
   onChange,
   showSchedules = true,
 }: Props) {
@@ -279,6 +281,8 @@ export function TrainingSetupPanel({
                 ))}
               </select>
             )}
+            {knobs.startFrom === 'saved' && knobs.savedModelId && savedSeedPreview &&
+              <p className="hint" role="status">{savedSeedPreview}</p>}
           </Field>
         </Group>
 

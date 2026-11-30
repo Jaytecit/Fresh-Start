@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { LibraryRecovery } from './LibraryRecovery';
 import { formatPhaseClockHz } from '../brain/constants';
 import type { TaskId } from '../brain/types';
 import { cloneDesign, type CreatureDesign } from '../creature/types';
@@ -35,6 +36,7 @@ import { CreatureDesignPreview } from './CreatureDesignPreview';
 import { ModelsHub } from './ModelsHub';
 import { PublicCreationsHub } from './PublicCreationsHub';
 import { WorkspaceStatus, type BrainStatus } from './WorkspaceStatus';
+import type { describeTrainingBody } from '../library/bodySnapshot';
 
 export type CreaturesBrowseKey = 'current' | `pkg:${string}`;
 
@@ -60,8 +62,10 @@ interface Props {
     placement: SkillPlacement | null,
   ) => void;
   workspaceBodyName: string;
+  workspaceBodyState: 'draft' | 'saved' | 'empty';
   workspaceBrain: BrainStatus;
   workspaceBound: boolean;
+  trainingBody: ReturnType<typeof describeTrainingBody> | null;
   onBackToSandbox: () => void;
 }
 
@@ -145,8 +149,10 @@ export function CreaturesPanel({
   currentSkillOverride = null,
   onSetSkillPlacement,
   workspaceBodyName,
+  workspaceBodyState,
   workspaceBrain,
   workspaceBound,
+  trainingBody,
   onBackToSandbox,
 }: Props) {
   const [browseKey, setBrowseKey] = useState<CreaturesBrowseKey>('current');
@@ -258,6 +264,7 @@ export function CreaturesPanel({
 
   return (
     <div className="creatures-room">
+      <LibraryRecovery />
       <header className="creatures-room-header">
         <div>
           <p className="creatures-room-eyebrow">Solemn Sandbox</p>
@@ -271,8 +278,10 @@ export function CreaturesPanel({
           <WorkspaceStatus
             compact
             bodyName={workspaceBodyName}
+            bodyState={workspaceBodyState}
             brain={workspaceBrain}
             bound={workspaceBound}
+            trainingBody={trainingBody}
           />
           <button type="button" onClick={onBackToSandbox}>
             Back to sandbox

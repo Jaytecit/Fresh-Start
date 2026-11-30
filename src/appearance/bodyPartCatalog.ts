@@ -126,6 +126,7 @@ export function getBodyPartImage(assetId: string): HTMLImageElement | null {
   let img = imageCache.get(assetId);
   if (img) return img.complete ? img : null;
   img = new Image();
+  img.addEventListener('load', () => window.dispatchEvent(new Event('solemn:body-part-image')), { once: true });
   img.src = def.url;
   imageCache.set(assetId, img);
   return img.complete ? img : null;
@@ -148,7 +149,7 @@ export function preloadBodyPartImages(ids?: string[]): Promise<void> {
             return;
           }
           const img = new Image();
-          img.onload = () => resolve();
+          img.onload = () => { window.dispatchEvent(new Event('solemn:body-part-image')); resolve(); };
           img.onerror = () => resolve();
           img.src = def.url;
           imageCache.set(id, img);

@@ -2,15 +2,19 @@
  * Optional Rapier raycast whiskers for loco observation packs.
  */
 import type { SpawnedCreature } from '../physics/spawn';
+import type { EnvScoreRegion, ScoreRegionKind } from '../env/types';
 import { RAPIER } from '../physics/world';
 import { isFeatureEnabled } from '../port/featureFlags';
+import { clampScoreRegion } from './scoreRegions';
 import {
+  LEGACY_RAYCAST_OBS_COUNT,
   OBS_COUNT,
   RAYCAST_ANGLES_RAD,
   RAYCAST_MAX_DIST,
   RAYCAST_OBS_COUNT,
   RAYCAST_ORIGIN_Y_BIAS,
   RAYCAST_RAY_COUNT,
+  RAYCAST_ZONE_KIND_COUNT,
 } from './constants';
 import {
   buildObservations,
@@ -22,7 +26,15 @@ export {
   RAYCAST_MAX_DIST,
   RAYCAST_OBS_COUNT,
   RAYCAST_RAY_COUNT,
+  RAYCAST_ZONE_KIND_COUNT,
 };
+
+export type RaycastZoneKind = 'reward' | 'penalty' | 'landing';
+export const RAYCAST_ZONE_KINDS: readonly RaycastZoneKind[] = [
+  'reward',
+  'penalty',
+  'landing',
+];
 
 /** Feature flag on and Train/UI toggle enabled. */
 export function raycastObsEnabled(runtimeOn?: boolean): boolean {
@@ -105,6 +117,97 @@ export function sampleRaycastHits(
   }
 }
 
+function semanticKind(kind: ScoreRegionKind): RaycastZoneKind {
+  if (kind === 'landing') return 'landing';
+  if (kind === 'penalty' || kind === 'hazard') return 'penalty';
+  return 'reward';
+}
+
+/** Current semantic channel index for a ray and zone class. */
+export function scoreRegionRayObservationIndex(
+  rayIndex: number,
+  kind: RaycastZoneKind,
+): number {
+  const kindIndex = RAYCAST_ZONE_KINDS.indexOf(kind);
+  return (
+    LEGACY_RAYCAST_OBS_COUNT +
+    rayIndex * RAYCAST_ZONE_KIND_COUNT +
+    Math.max(0, kindIndex)
+  );
+}
+
+function rayRegionToi(
+  originX: number,
+  originY: number,
+  dirX: number,
+  dirY: number,
+  rawRegion: EnvScoreRegion,
+  maxToi: number,
+): number | null {
+  const region = clampScoreRegion(rawRegion);
+  const rot = region.rot ?? 0;
+  const c = Math.cos(rot);
+  const s = Math.sin(rot);
+  const dx = originX - region.x;
+  const dy = originY - region.y;
+  const ox = dx * c + dy * s;
+  const oy = -dx * s + dy * c;
+  const vx = dirX * c + dirY * s;
+  const vy = -dirX * s + dirY * c;
+  const hx = region.w / 2;
+  const hy = region.h / 2;
+  let near = 0;
+  let far = maxToi;
+
+  const clip = (o: number, v: number, half: number): boolean => {
+    if (Math.abs(v) < 1e-9) return Math.abs(o) <= half;
+    const a = (-half - o) / v;
+    const b = (half - o) / v;
+    near = Math.max(near, Math.min(a, b));
+    far = Math.min(far, Math.max(a, b));
+    return near <= far;
+  };
+
+  if (!clip(ox, vx, hx) || !clip(oy, vy, hy)) return null;
+  return near >= 0 && near <= maxToi ? near : null;
+}
+
+/**
+ * Append local semantic sight: one boolean reward/penalty/landing channel per
+ * whisker. Zones are visible only inside the 8 m ray and before physical cover.
+ */
+export function sampleScoreRegionRayHits(
+  origin: { x: number; y: number },
+  regions: readonly EnvScoreRegion[],
+  out: Float32Array,
+  physicalOffset = OBS_COUNT,
+): void {
+  out.fill(0, LEGACY_RAYCAST_OBS_COUNT, RAYCAST_OBS_COUNT);
+  for (let rayIndex = 0; rayIndex < RAYCAST_RAY_COUNT; rayIndex++) {
+    const angle = RAYCAST_ANGLES_RAD[rayIndex] ?? 0;
+    const dirX = Math.cos(angle);
+    const dirY = Math.sin(angle);
+    const physicalNormalized = out[physicalOffset + rayIndex] ?? 1;
+    const visibleDistance =
+      Math.min(1, Math.max(0, physicalNormalized)) * RAYCAST_MAX_DIST;
+    for (const region of regions) {
+      if (
+        rayRegionToi(
+          origin.x,
+          origin.y,
+          dirX,
+          dirY,
+          region,
+          visibleDistance + 1e-6,
+        ) == null
+      ) {
+        continue;
+      }
+      out[scoreRegionRayObservationIndex(rayIndex, semanticKind(region.kind))] = 1;
+    }
+  }
+}
+
 /**
  * Base loco obs + ray whiskers. `world` required for casts; without it, rays = 1 (miss).
  */
@@ -124,5 +227,6 @@ export function buildRaycastObservations(
   } else {
     for (let i = 0; i < RAYCAST_RAY_COUNT; i++) obs[OBS_COUNT + i] = 1;
   }
+  sampleScoreRegionRayHits(rayOrigin(creature), ctx?.scoreRegions ?? [], obs);
   return obs;
 }

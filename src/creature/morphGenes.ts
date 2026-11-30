@@ -4,6 +4,11 @@
  */
 import type { AeroType, CreatureDesign } from './types';
 import { cloneDesign } from './types';
+import {
+  MOTOR_TORQUE_MAX,
+  MOTOR_TORQUE_MIN,
+  MOTOR_TORQUE_SCALE,
+} from '../physics/constants';
 
 /** Max |Δ| on joint x/y for length morph / messy jitter (m). */
 export const MORPH_MAX_JOINT_DELTA = 0.35;
@@ -47,7 +52,9 @@ export function zeroMorphGenes(design: CreatureDesign): MorphGenes {
       return i >= 0 ? i : 1;
     }),
     wheelOn: design.joints.map((j) => (j.isWheel ? 1 : 0)),
-    motorStrength: design.joints.map((j) => j.motorStrength ?? 1),
+    motorStrength: design.joints.map(
+      (j) => j.motorStrength ?? MOTOR_TORQUE_SCALE,
+    ),
   };
 }
 
@@ -87,7 +94,11 @@ export function clampMorphGenes(m: MorphGenes): MorphGenes {
       MORPH_MAX_JOINT_DELTA,
     );
     next.wheelOn[i] = next.wheelOn[i]! >= 0.5 ? 1 : 0;
-    next.motorStrength[i] = clamp(next.motorStrength[i]!, 0.2, 3);
+    next.motorStrength[i] = clamp(
+      next.motorStrength[i]!,
+      MOTOR_TORQUE_MIN,
+      MOTOR_TORQUE_MAX,
+    );
   }
   for (let i = 0; i < next.boneMassScale.length; i++) {
     next.boneMassScale[i] = clamp(
@@ -122,7 +133,11 @@ export function mutateMorphGenes(
     if (rng() < 0.35) m.jointDx[i]! += g() * sigma * 0.5;
     if (rng() < 0.35) m.jointDy[i]! += g() * sigma * 0.5;
     if (rng() < 0.08) m.wheelOn[i] = m.wheelOn[i]! >= 0.5 ? 0 : 1;
-    if (rng() < 0.2) m.motorStrength[i]! += g() * sigma;
+    // Motor torque is authored in tens of units, unlike the normalized mass
+    // genes. Scale its mutation so evolution can meaningfully explore 8..120.
+    if (rng() < 0.2) {
+      m.motorStrength[i]! += g() * sigma * MOTOR_TORQUE_SCALE;
+    }
   }
   for (let i = 0; i < m.boneMassScale.length; i++) {
     if (rng() < 0.35) m.boneMassScale[i]! += g() * sigma;

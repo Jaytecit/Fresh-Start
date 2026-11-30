@@ -1,9 +1,11 @@
 import { head, list, put } from '@vercel/blob';
-import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile } from 'node:fs/promises';
+import { publishFileOnce } from './immutableFile.js';
 import { join } from 'node:path';
 import {
   blobPathForCatalog,
   parseCatalogEntry,
+  latestCatalogEntries,
   type CatalogEntry,
 } from './catalog.js';
 import { isValidShareId } from './shareIds.js';
@@ -38,7 +40,7 @@ function blobAuthOptions(): { token?: string } {
 async function writeShareFs(id: string, json: string): Promise<void> {
   const dir = localShareDir();
   await mkdir(dir, { recursive: true });
-  await writeFile(join(dir, `${id}.json`), json, 'utf8');
+  await publishFileOnce(join(dir, `${id}.json`), json);
 }
 
 async function readShareFs(id: string): Promise<string | null> {
@@ -52,11 +54,7 @@ async function readShareFs(id: string): Promise<string | null> {
 async function writeCatalogFs(entry: CatalogEntry): Promise<void> {
   const dir = localCatalogDir();
   await mkdir(dir, { recursive: true });
-  await writeFile(
-    join(dir, `${entry.id}.json`),
-    JSON.stringify(entry),
-    'utf8',
-  );
+  await publishFileOnce(join(dir, `${entry.id}.json`), JSON.stringify(entry));
 }
 
 async function listCatalogFs(limit: number): Promise<CatalogEntry[]> {
@@ -81,15 +79,21 @@ async function listCatalogFs(limit: number): Promise<CatalogEntry[]> {
   return entries.slice(0, limit);
 }
 
+async function putBlobOnce(path: string, json: string): Promise<void> {
+  const auth = blobAuthOptions();
+  try {
+    await put(path, json, { access: 'public', contentType: 'application/json', addRandomSuffix: false, ...auth });
+  } catch (writeError) {
+    // An earlier attempt may already have published this immutable address.
+    try { await head(path, auth); }
+    catch { throw writeError; }
+  }
+}
+
 export async function storeShareJson(id: string, json: string): Promise<void> {
   if (!isValidShareId(id)) throw new Error('invalid share id');
   if (hasBlobAuth()) {
-    await put(blobPathForShare(id), json, {
-      access: 'public',
-      contentType: 'application/json',
-      addRandomSuffix: false,
-      ...blobAuthOptions(),
-    });
+    await putBlobOnce(blobPathForShare(id), json);
     return;
   }
   if (process.env.VERCEL) {
@@ -124,12 +128,7 @@ export async function storeCatalogEntry(entry: CatalogEntry): Promise<void> {
   if (!isValidShareId(entry.id)) throw new Error('invalid share id');
   const json = JSON.stringify(entry);
   if (hasBlobAuth()) {
-    await put(blobPathForCatalog(entry.id), json, {
-      access: 'public',
-      contentType: 'application/json',
-      addRandomSuffix: false,
-      ...blobAuthOptions(),
-    });
+    await putBlobOnce(blobPathForCatalog(entry.id), json);
     return;
   }
   if (process.env.VERCEL) {
@@ -145,29 +144,14 @@ export async function listCatalogEntries(
 ): Promise<CatalogEntry[]> {
   const capped = Math.min(Math.max(1, limit), GALLERY_MAX_ENTRIES);
   if (hasBlobAuth()) {
-    const { blobs } = await list({
-      prefix: 'catalog/',
-      limit: Math.min(1000, capped * 3),
-      ...blobAuthOptions(),
-    });
-    const sorted = [...blobs].sort(
-      (a, b) =>
-        new Date(b.uploadedAt).getTime() - new Date(a.uploadedAt).getTime(),
-    );
-    const entries: CatalogEntry[] = [];
-    for (const blob of sorted) {
-      if (entries.length >= capped) break;
-      try {
-        const res = await fetch(blob.url);
-        if (!res.ok) continue;
-        const entry = parseCatalogEntry(await res.text());
-        if (entry) entries.push(entry);
-      } catch {
-        /* skip */
-      }
-    }
-    entries.sort((a, b) => b.listedAt - a.listedAt);
-    return entries.slice(0, capped);
+    return latestCatalogEntries(capped,
+      cursor => list({ prefix: 'catalog/', limit: 128, cursor, ...blobAuthOptions() }),
+      async url => {
+        const response = await fetch(url);
+        if (response.status === 404) return null;
+        if (!response.ok) throw new Error('Public listing storage is unavailable');
+        return parseCatalogEntry(await response.text());
+      });
   }
   if (process.env.VERCEL) {
     return [];

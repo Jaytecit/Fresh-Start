@@ -136,7 +136,6 @@ function fighterCard(
   const sc = joustPriorityScale(priorities.commit);
 
   const ownUpright = aftermathUpright(pass, owner);
-  const rivalUpright = aftermathUpright(pass, rival);
   const hitQuality =
     (hits.hitPoints * 1.4 +
       hits.hits * 1.2 +
@@ -145,7 +144,7 @@ function fighterCard(
     sh;
   const stayUp = ownUpright * 10 * ss;
   const unhorse =
-    ((1 - rivalUpright) * 8 + (pass.knockdown[rival] ? 6 : 0)) * su;
+    (pass.uprightLoss[owner] * 8 + (pass.knockdown[rival] ? 6 : 0)) * su;
   const knockback = Math.min(16, Math.max(0, pass.peakKnockback[owner])) * 0.7 * sk;
 
   let commit = 0;
@@ -180,7 +179,7 @@ export function joustWinner(
   const a = card.fighters[0].total;
   const b = card.fighters[1].total;
   if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
-  if (a === b) return null;
+  if (Math.round(a * 100) === Math.round(b * 100)) return null;
   return a > b ? 0 : 1;
 }
 

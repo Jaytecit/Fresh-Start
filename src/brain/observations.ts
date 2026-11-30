@@ -1,5 +1,6 @@
-import type { EnvTerrain } from '../env/types';
+import type { EnvScoreRegion, EnvTerrain } from '../env/types';
 import type { SpawnedCreature } from '../physics/spawn';
+import { LOCOMOTION_SLOT as slot } from './locomotionChannels';
 import {
   bodyTouchesWorld,
   sampleWorldSurface,
@@ -42,6 +43,8 @@ export interface ObservationContext extends WorldSurfaceContext {
   timeSec?: number;
   /** Open-loop clock rate (Hz). Omit → PHASE_CLOCK_HZ; 0 freezes obs 10–11 at 0. */
   phaseClockHz?: number;
+  /** Active score overlays available to short-range semantic ray whiskers. */
+  scoreRegions?: readonly EnvScoreRegion[];
 }
 
 /**
@@ -127,16 +130,16 @@ export function buildObservations(
   const nFeet = Math.max(1, feet.length);
   const meanX = sumX / nJ;
 
-  obs[0] = minClearance / HEIGHT_SCALE;
-  obs[1] = sumVx / nJ / VEL_SCALE;
-  obs[2] = sumVy / nJ / VEL_SCALE;
-  obs[3] = nB > 0 ? sumAng / nB / ANG_VEL_SCALE : 0;
-  obs[4] = nB > 0 ? sumRot / nB / Math.PI : 0;
-  obs[5] = contacts / nJ;
-  obs[6] = footContacts / nFeet;
-  obs[7] = sumFootClear / nFeet / FOOT_CLEARANCE_SCALE;
+  obs[slot['body:min-clearance']] = minClearance / HEIGHT_SCALE;
+  obs[slot['body:mean-vx']] = sumVx / nJ / VEL_SCALE;
+  obs[slot['body:mean-vy']] = sumVy / nJ / VEL_SCALE;
+  obs[slot['body:mean-angular-velocity']] = nB > 0 ? sumAng / nB / ANG_VEL_SCALE : 0;
+  obs[slot['body:mean-angle']] = nB > 0 ? sumRot / nB / Math.PI : 0;
+  obs[slot['body:joint-contact']] = contacts / nJ;
+  obs[slot['body:foot-contact']] = footContacts / nFeet;
+  obs[slot['body:foot-clearance']] = sumFootClear / nFeet / FOOT_CLEARANCE_SCALE;
   const meanY = joints.reduce((sum, j) => sum + j.body.translation().y, 0) / nJ;
-  obs[8] = sampleWorldSurface(ctx, meanX, meanY).grade;
+  obs[slot['world:terrain-grade']] = sampleWorldSurface(ctx, meanX, meanY).grade;
   let headClearance: number | null = null;
   for (const j of joints) {
     if (!j.isHead) continue;
@@ -146,17 +149,17 @@ export function buildObservations(
       ? clear
       : Math.max(headClearance, clear);
   }
-  obs[9] = headClearance === null ? 0 : headClearance / HEIGHT_SCALE;
+  obs[slot['body:head-height']] = headClearance === null ? 0 : headClearance / HEIGHT_SCALE;
 
   const t = ctx?.timeSec ?? 0;
   const clockHz = clampPhaseClockHz(ctx?.phaseClockHz);
   if (clockHz <= 0) {
-    obs[10] = 0;
-    obs[11] = 0;
+    obs[slot['clock:phase-sin']] = 0;
+    obs[slot['clock:phase-cos']] = 0;
   } else {
     const phase = 2 * Math.PI * clockHz * t;
-    obs[10] = Math.sin(phase);
-    obs[11] = Math.cos(phase);
+    obs[slot['clock:phase-sin']] = Math.sin(phase);
+    obs[slot['clock:phase-cos']] = Math.cos(phase);
   }
 
   return obs;

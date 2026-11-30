@@ -1,4 +1,4 @@
-import RAPIER from '@dimforge/rapier2d-compat';
+import type Rapier from '@dimforge/rapier2d-compat';
 import {
   BODY_FRICTION,
   BODY_RESTITUTION,
@@ -10,10 +10,23 @@ import {
 } from './constants';
 
 let initPromise: Promise<void> | null = null;
+// Keep the runtime out of editor, library and tutorial downloads until a world is requested.
+export let RAPIER: typeof Rapier;
+export declare namespace RAPIER {
+  type World = Rapier.World;
+  type RigidBody = Rapier.RigidBody;
+  type Collider = Rapier.Collider;
+  type ColliderDesc = Rapier.ColliderDesc;
+  type ImpulseJoint = Rapier.ImpulseJoint;
+  type Ray = Rapier.Ray;
+}
 
 export function initRapier(): Promise<void> {
   if (!initPromise) {
-    initPromise = RAPIER.init();
+    initPromise = import('@dimforge/rapier2d-compat').then(async module => {
+      RAPIER = module.default;
+      await RAPIER.init();
+    }).catch(error => { initPromise = null; throw error; });
   }
   return initPromise;
 }
@@ -82,5 +95,3 @@ export function defaultColliderDesc(
 ): RAPIER.ColliderDesc {
   return desc.setFriction(BODY_FRICTION).setRestitution(BODY_RESTITUTION);
 }
-
-export { RAPIER };

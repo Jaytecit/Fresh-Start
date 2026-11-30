@@ -54,6 +54,7 @@ export function StatsPanel({ live, last, open, onToggle }: Props) {
           {last ? (
             <ul className="stats">
               <li>Fitness: {last.fitness.toFixed(3)}</li>
+              {last.rawFitness !== undefined && <li>Base task score: {last.rawFitness.toFixed(3)}</li>}
               <li>Distance: {last.distance.toFixed(2)}</li>
               <li>
                 Course:{' '}

@@ -3,6 +3,8 @@
  */
 import { cloneAppearance, type AppearanceRig } from '../appearance/types';
 import { cloneDesign, type CreatureDesign } from '../creature/types';
+import { importCreatureJson } from './jsonIO';
+import { bodySnapshotId } from './bodySnapshot';
 import {
   isValidSkillPlacement,
   type FlyingSubcategory,
@@ -11,6 +13,7 @@ import {
 } from './skillCategories';
 
 export const CREATURE_PACKAGE_SCHEMA = 1;
+import { readLibrary, writeLibrary } from './libraryStore';
 const STORAGE_KEY = 'freshstart_creature_packages_v1';
 
 export type PackageSource =
@@ -24,6 +27,8 @@ export interface CreaturePackage {
   schemaVersion: number;
   id: string;
   revision: number;
+  /** Compact identities of earlier revisions, retained when a body is edited or renamed. */
+  bodyRevisions?: {name:string; revision:number; snapshotId:string}[];
   createdAt: number;
   updatedAt: number;
   displayName: string;
@@ -48,37 +53,25 @@ function newId(): string {
   return `pkg_${now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
-function readAll(): CreaturePackage[] {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as CreaturePackage[];
-    if (!Array.isArray(parsed)) return [];
-    return parsed;
-  } catch {
-    return [];
-  }
+function readAll(forUpdate = false): CreaturePackage[] {
+  return readLibrary<CreaturePackage>(STORAGE_KEY, forUpdate);
 }
 
 function writeAll(items: CreaturePackage[]): void {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
+  writeLibrary(STORAGE_KEY, items);
 }
 
+function commit<T>(items: CreaturePackage[], value: T): RepoResult<T> {
+  try {
+    writeAll(items);
+    return { ok: true, value };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
 export function loadCreaturePackages(): CreaturePackage[] {
-  const stored = readAll();
-  const user = stored.filter((p) => p.source !== 'builtin');
-  const builtins = stored.filter((p) => p.source === 'builtin');
-  const best = new Map<string, CreaturePackage>();
-  for (const pkg of user) {
-    const key = pkg.displayName.trim().toLowerCase() || pkg.id;
-    const prev = best.get(key);
-    if (!prev || pkg.updatedAt >= prev.updatedAt) best.set(key, pkg);
-  }
-  const deduped = [...best.values()];
-  if (deduped.length !== user.length) {
-    writeAll([...builtins, ...deduped]);
-  }
-  return deduped;
+  // Names are labels, not identity. Reading the library must not delete bodies.
+  return readAll().filter((p) => p.schemaVersion === CREATURE_PACKAGE_SCHEMA && p.source !== 'builtin');
 }
 
 export function saveNewPackage(
@@ -114,7 +107,7 @@ export function saveNewPackage(
           }
         : {}),
     };
-    const all = readAll();
+    const all = readAll(true);
     all.push(pkg);
     writeAll(all);
     return { ok: true, value: pkg };
@@ -144,6 +137,7 @@ export function savePackageRevision(
   const next: CreaturePackage = {
     ...prev,
     revision: prev.revision + 1,
+    bodyRevisions: [...(prev.bodyRevisions ?? []), {name:prev.displayName, revision:prev.revision, snapshotId:bodySnapshotId(prev.design)}],
     updatedAt: now(),
     displayName: update.displayName ?? prev.displayName,
     design: update.design ? cloneDesign(update.design) : prev.design,
@@ -169,8 +163,7 @@ export function savePackageRevision(
     delete next.flyingSubcategory;
   }
   all[idx] = next;
-  writeAll(all);
-  return { ok: true, value: next };
+  return commit(all, next);
 }
 
 export function packageSkillOverride(
@@ -214,8 +207,7 @@ export function deletePackage(id: string): RepoResult<true> {
   if (pkg.source === 'builtin') {
     return { ok: false, error: 'Builtin packages are read-only' };
   }
-  writeAll(all.filter((p) => p.id !== id));
-  return { ok: true, value: true };
+  return commit<true>(all.filter((p) => p.id !== id), true);
 }
 
 export function duplicatePackage(id: string, name?: string): RepoResult<CreaturePackage> {
@@ -239,10 +231,15 @@ export function exportCreaturePackage(pkg: CreaturePackage): string {
 export function importCreaturePackage(raw: string): RepoResult<CreaturePackage> {
   try {
     const data = JSON.parse(raw) as Partial<CreaturePackage>;
+    if (data.schemaVersion !== CREATURE_PACKAGE_SCHEMA) {
+      return { ok: false, error: 'Unsupported creature package version. Keep the original file.' };
+    }
     if (!data.design || !Array.isArray(data.design.joints)) {
       return { ok: false, error: 'Invalid package: missing design' };
     }
-    return saveNewPackage(data.design as CreatureDesign, {
+    const parsed = importCreatureJson(JSON.stringify(data.design));
+    if (!parsed.ok) return parsed;
+    return saveNewPackage(parsed.value, {
       displayName: data.displayName ?? data.design.name,
       appearance: data.appearance,
       source: 'import',

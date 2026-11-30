@@ -25,6 +25,7 @@ import {
 } from '../physics/constants';
 import type { DiscoSetup } from '../library/discoSetups';
 import type { SavedModel } from '../library/savedModels';
+import { ImportJsonButton } from './ImportJsonButton';
 import { isFeatureEnabled } from '../port/featureFlags';
 import { DiscoSlotsPanel, type DiscoSlotState } from './DiscoSlotsPanel';
 
@@ -72,6 +73,8 @@ export interface DiscoZonePanelProps {
   onHideBonesChange: (hide: boolean) => void;
   onGreenscreenChange: (on: boolean) => void;
   onSaveSetup?: () => void;
+  onImportSetup?: (text: string) => void;
+  onFileError?: (message: string) => void;
   onLoadSetup?: (id: string) => void;
   onDeleteSetup?: (id: string) => void;
   learnExtras?: ReactNode;
@@ -154,7 +157,7 @@ export function DiscoZonePanel({
   onHideMusclesChange,
   onHideBonesChange,
   onGreenscreenChange,
-  onSaveSetup,
+  onSaveSetup, onImportSetup, onFileError,
   onLoadSetup,
   onDeleteSetup,
   learnExtras,
@@ -278,6 +281,7 @@ export function DiscoZonePanel({
           >
             Save…
           </button>
+          {onImportSetup && onFileError && <ImportJsonButton label="Import Disco setup" disabled={disabled} onRead={onImportSetup} onError={onFileError} />}
           {savedSetups.length > 0 && (
             <>
               <select

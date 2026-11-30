@@ -307,8 +307,8 @@ function buildChapters(
         <>
           <p>
             The header tabs are rooms and work modes. You can hop between them
-            freely — nothing here locks you into a path. Skill, Goal, and
-            Environment live on the strip above the canvas, not as their own tab.
+            freely. On a small screen, More opens Library, Combat, Tutorial, and
+            Trophies. Change setup above the canvas opens Skill, Goal, and Environment.
           </p>
           <dl className="tutorial-map">
             <div>
@@ -357,12 +357,12 @@ function buildChapters(
             )}
           </dl>
           <p>
-            Above the canvas, a strip lets you pick <strong>Skill</strong>,{' '}
+            Use <strong>Change setup</strong> above the canvas to pick <strong>Skill</strong>,{' '}
             <strong>Goal</strong>, and <strong>Environment</strong> without
             leaving the main view.
           </p>
           <div className="tutorial-actions">
-            {jump('See the Skill strip', 'edit', 'map', 'map-skill')}
+            {jump('Find Change setup', 'edit', 'map', 'map-skill')}
             {jump('Open Build', 'edit', 'map', 'map-edit')}
             {jump('Open Library', 'creatures', 'map', 'map-creatures')}
           </div>
@@ -384,15 +384,14 @@ function buildChapters(
               <div>
                 <strong>Confirm the starter setup.</strong> Walk, Run, and Flat
                 Ground are already selected. The body workspace starts empty —
-                you will draw or load one next. Change skill on the strip above
-                the canvas if you want a different challenge.
+                you will draw or load one next. Use Change setup to try a different challenge.
               </div>
-              {jump('Skill strip', 'edit', 'first-loop', 'first-loop-skill')}
+              {jump('Find Change setup', 'edit', 'first-loop', 'first-loop-skill')}
             </li>
             <li>
               <div>
                 <strong>Build a body.</strong> Open Build and place joints,
-                bones, and muscles — or load a body you already saved.
+                bones, and muscles. Try Pipit opens a working walker. Inspector holds your saved bodies and files.
               </div>
               {jump(
                 'Build',
@@ -403,15 +402,15 @@ function buildChapters(
             </li>
             <li>
               <div>
-                <strong>Evolve.</strong> Open Train and press Evolve. Ghost
+                <strong>Evolve.</strong> Open Train and press Evolve fresh. Ghost
                 outlines are the rest of the pack trying beside the leader.
               </div>
               {jump('Train', 'train', 'first-loop', 'first-loop-train')}
             </li>
             <li>
               <div>
-                <strong>Watch &amp; keep.</strong> After a few rounds, Play best
-                shows the winner alone. Save trained if you like it — you’ll find
+                <strong>Watch &amp; keep.</strong> After a few rounds, press Stop,
+                wait for the run to finish, then press Play best. Save trained keeps the winner — you’ll find
                 it later in the Library.
               </div>
               {jump(
@@ -526,12 +525,12 @@ function buildChapters(
               train against it.
             </li>
             <li>
-              Load Disco on the Skill strip (the Train tab becomes Disco), pick a
+              Select Disco in Change setup (the Train tab becomes Disco), pick a
               track, and mess with band → muscle routing (chaos is allowed).
             </li>
             <li>
-              Leave Train running while you check Trophies — secrets
-              unlock as you experiment.
+              Visit Trophies to see what you unlocked. Training pauses while you
+              browse and resumes when you return to Train.
             </li>
             {canJumpH2h && (
               <li>Save trained, then try Combat (this workspace vs Dummy).</li>
@@ -625,9 +624,10 @@ function buildChapters(
           <h3>More training options</h3>
           <ul>
             <li>
-              <strong>Raycast whiskers</strong> add range sensors to the
-              brain’s inputs — helpful on obstacle courses, but the input size
-              changes, so evolve fresh.
+              <strong>Raycast whiskers</strong> add physical range sensors and
+              short-range reward, penalty, and landing-zone sight to the brain’s
+              inputs. Physical cover blocks zone sight; evolve fresh when the
+              input layout changes.
             </li>
             <li>
               <strong>Race your record</strong> keeps your prior best on screen
@@ -759,6 +759,9 @@ export function TutorialPanel({
             Optional pointers for first-time visitors. Discovery by accident is
             still the preferred mode.
           </p>
+          <a className="pipit-link" href="?experiment=pipit" target="_blank" rel="noreferrer">
+            Watch Pipit walk the proving ground ↗
+          </a>
         </div>
 
         <div className="tutorial-header-controls">

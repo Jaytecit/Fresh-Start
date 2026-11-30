@@ -26,10 +26,10 @@ export interface TutorialHelpContent {
 
 export const TUTORIAL_HELP: Record<TutorialHelpKey, TutorialHelpContent> = {
   'map-skill': {
-    title: 'Skill strip',
+    title: 'Change setup',
     body: [
       'Skill is the family of challenges you are in — walk, jump, fly, motor, free, or disco.',
-      'Change Skill, Goal, and Environment on the strip above the canvas. There is no Skill tab.',
+      'Open Change setup above the canvas to choose a Skill, Goal, and Environment.',
     ],
   },
   'map-edit': {
@@ -55,14 +55,14 @@ export const TUTORIAL_HELP: Record<TutorialHelpKey, TutorialHelpContent> = {
   'first-loop-skill': {
     title: 'Step 1 — The challenge',
     body: [
-      'Walk, Run, and Flat Ground are already selected. Change them on the strip above the canvas if you want a different challenge.',
+      'A fresh workspace starts with Walk, Run, and Flat Ground. Use Change setup to choose a different challenge.',
     ],
   },
   'first-loop-train': {
     title: 'Step 3 — Evolve',
     body: [
       'Press Evolve. Ghost outlines are other try-outs in the pack.',
-      'Play best watches the winner alone; Save trained keeps body + brain + goal.',
+      'Press Stop after a few rounds, then Play best to watch the winner. Save trained keeps the body, brain, and goal.',
     ],
   },
   'first-loop-creatures': {
@@ -94,7 +94,7 @@ export const TUTORIAL_HELP: Record<TutorialHelpKey, TutorialHelpContent> = {
   'wander-world': {
     title: 'Course',
     body: [
-      'Author hills, boxes, ramps, launch pads, and markers. Save a course, then pick it from the Environment strip.',
+      'Author hills, boxes, ramps, launch pads, and markers. Save a course in Inspector, then choose its name in Change setup.',
     ],
   },
   'wander-discoveries': {
@@ -120,7 +120,7 @@ export const TUTORIAL_HELP: Record<TutorialHelpKey, TutorialHelpContent> = {
     title: 'Scoring the course itself',
     body: [
       'Penalty/bonus zones score per second; hazard/reward zones score once; landing zones require airtime. Select a zone to tune its value. Start / checkpoint / finish markers and launch pads also shape the course.',
-      'Save the course, then pick it from the Environment strip before training.',
+      'Save the course in Inspector, then choose it in Change setup before training.',
     ],
   },
   'stuck-edit': {

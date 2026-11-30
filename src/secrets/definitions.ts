@@ -50,8 +50,8 @@ export interface SecretGoalDefinition {
   title: string;
   description: string;
   flavor: SecretGoalFlavor;
-  /** Tasks that intentionally reward this — discovery blocked while training them. */
-  blockedTasks: TaskId[];
+  /** Named feats happen on their task. Surprise feats happen outside the listed tasks. */
+  taskRule?: { on: TaskId } | { outside: readonly TaskId[] };
   requiresWheels?: boolean;
   requiresAero?: boolean;
   isMeta?: boolean;
@@ -100,9 +100,8 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Zero Hero',
     description: 'Held your ground with heroic resolve — and zero progress.',
     flavor: 'mishap',
-    blockedTasks: [],
+    taskRule: { on: 'run' },
     check: (ctx) =>
-      ctx.task === 'run' &&
       !ctx.metrics.fell &&
       Math.abs(ctx.metrics.distance) < ZERO_DIST,
   },
@@ -112,9 +111,8 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Faceplant Sprint',
     description: 'Moved a little, then introduced your face to the floor.',
     flavor: 'disaster',
-    blockedTasks: [],
+    taskRule: { on: 'run' },
     check: (ctx) =>
-      ctx.task === 'run' &&
       ctx.metrics.fell &&
       ctx.metrics.distance >= FACEPLANT_DIST_MIN,
   },
@@ -124,8 +122,8 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Backpedal Hero',
     description: 'Committed fully to the wrong direction.',
     flavor: 'mishap',
-    blockedTasks: [],
-    check: (ctx) => ctx.task === 'run' && ctx.metrics.distance < BACKPEDAL_DIST,
+    taskRule: { on: 'run' },
+    check: (ctx) => ctx.metrics.distance < BACKPEDAL_DIST,
   },
   {
     id: 'run_marathon',
@@ -133,9 +131,8 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Marathon Shuffle',
     description: 'Kept going long after everyone else would have stopped.',
     flavor: 'triumph',
-    blockedTasks: ['run'],
+    taskRule: { on: 'run' },
     check: (ctx) =>
-      ctx.task === 'run' &&
       !ctx.metrics.fell &&
       ctx.metrics.distance >= 8,
   },
@@ -145,9 +142,8 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Tiptoe Commute',
     description: 'Many tiny steps. Almost no territory gained.',
     flavor: 'mishap',
-    blockedTasks: [],
+    taskRule: { on: 'run' },
     check: (ctx) =>
-      ctx.task === 'run' &&
       ctx.metrics.footLifts >= 20 &&
       ctx.metrics.distance < 2,
   },
@@ -157,9 +153,8 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Steady Strider',
     description: 'Upright, composed, and actually going somewhere.',
     flavor: 'triumph',
-    blockedTasks: ['run'],
+    taskRule: { on: 'run' },
     check: (ctx) =>
-      ctx.task === 'run' &&
       ctx.metrics.uprightQuality >= 0.9 &&
       ctx.metrics.distance >= 3 &&
       !ctx.metrics.fell,
@@ -170,9 +165,8 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Rough Rider',
     description: 'Survived the bumps and still made forward progress.',
     flavor: 'triumph',
-    blockedTasks: ['rough'],
+    taskRule: { on: 'rough' },
     check: (ctx) =>
-      ctx.task === 'rough' &&
       !ctx.metrics.fell &&
       ctx.metrics.distance >= 4,
   },
@@ -182,8 +176,8 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Sprint Finisher',
     description: 'Crossed the line while the clock still mattered.',
     flavor: 'triumph',
-    blockedTasks: ['sprint'],
-    check: (ctx) => ctx.task === 'sprint' && ctx.metrics.finished,
+    taskRule: { on: 'sprint' },
+    check: (ctx) => ctx.metrics.finished,
   },
   {
     id: 'run_speed_demon',
@@ -191,8 +185,8 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Speed Demon',
     description: 'Hit a frightening peak velocity on the straightaway.',
     flavor: 'triumph',
-    blockedTasks: ['speed'],
-    check: (ctx) => ctx.task === 'speed' && ctx.metrics.peakSpeed >= 4,
+    taskRule: { on: 'speed' },
+    check: (ctx) => ctx.metrics.peakSpeed >= 4,
   },
   {
     id: 'run_stay_course',
@@ -200,9 +194,8 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Posture Patrol',
     description: 'Held form under the stay task without face-planting.',
     flavor: 'triumph',
-    blockedTasks: ['stay'],
+    taskRule: { on: 'stay' },
     check: (ctx) =>
-      ctx.task === 'stay' &&
       ctx.metrics.uprightQuality >= 0.85 &&
       !ctx.metrics.fell,
   },
@@ -212,8 +205,8 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Checkpoint Courier',
     description: 'Tagged multiple markers in one heated lap.',
     flavor: 'triumph',
-    blockedTasks: ['sprint'],
-    check: (ctx) => ctx.task === 'sprint' && ctx.metrics.checkpointsHit >= 2,
+    taskRule: { on: 'sprint' },
+    check: (ctx) => ctx.metrics.checkpointsHit >= 2,
   },
   {
     id: 'run_penalty_box',
@@ -221,9 +214,9 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Penalty Box',
     description: 'Visited every forbidden zone on the map.',
     flavor: 'disaster',
-    blockedTasks: [],
+    taskRule: { on: 'run' },
     check: (ctx) =>
-      ctx.task === 'run' && ctx.metrics.regionPenalty >= 2,
+      ctx.metrics.regionPenalty >= 2,
   },
   {
     id: 'run_reward_hunter',
@@ -231,9 +224,8 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Reward Hunter',
     description: 'Snagged bonus zones while pretending to run.',
     flavor: 'triumph',
-    blockedTasks: [],
+    taskRule: { on: 'run' },
     check: (ctx) =>
-      ctx.task === 'run' &&
       ctx.metrics.regionReward >= 1 &&
       ctx.metrics.distance >= 1,
   },
@@ -243,10 +235,8 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Accidental Sprinter',
     description: 'Blazing speed discovered while training something else.',
     flavor: 'triumph',
-    blockedTasks: ['speed', 'sprint'],
+    taskRule: { outside: ['speed', 'sprint', 'motor_sprint'] },
     check: (ctx) =>
-      ctx.task !== 'speed' &&
-      ctx.task !== 'sprint' &&
       ctx.metrics.peakSpeed >= 5,
   },
   {
@@ -255,9 +245,8 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Long Haul',
     description: 'An absurd distance for a creature with no luggage.',
     flavor: 'triumph',
-    blockedTasks: ['run'],
+    taskRule: { on: 'run' },
     check: (ctx) =>
-      ctx.task === 'run' &&
       !ctx.metrics.fell &&
       ctx.metrics.distance >= 12,
   },
@@ -269,9 +258,8 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Belly Flop',
     description: 'Airtime achieved. Dignity optional.',
     flavor: 'mishap',
-    blockedTasks: [],
+    taskRule: { on: 'jump' },
     check: (ctx) =>
-      ctx.task === 'jump' &&
       ctx.metrics.airTime >= BELLY_AIR &&
       ctx.metrics.uprightQuality < BELLY_UPRIGHT_MAX,
   },
@@ -281,9 +269,9 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Sky Tease',
     description: 'A surprising leap while chasing something else entirely.',
     flavor: 'triumph',
-    blockedTasks: ['jump'],
+    taskRule: { outside: ['jump'] },
     check: (ctx) =>
-      ctx.task !== 'jump' && ctx.metrics.peakHeight >= SKY_HEIGHT,
+      ctx.metrics.peakHeight >= SKY_HEIGHT,
   },
   {
     id: 'jump_hang_time',
@@ -291,8 +279,8 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Hang Time Hero',
     description: 'Defied gravity on the dedicated hang task.',
     flavor: 'triumph',
-    blockedTasks: ['hang'],
-    check: (ctx) => ctx.task === 'hang' && ctx.metrics.airTime >= 1.5,
+    taskRule: { on: 'hang' },
+    check: (ctx) => ctx.metrics.airTime >= 1.5,
   },
   {
     id: 'jump_long_arc',
@@ -300,8 +288,8 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Long Arc',
     description: 'A horizontal leap that cleared serious ground.',
     flavor: 'triumph',
-    blockedTasks: ['longjump'],
-    check: (ctx) => ctx.task === 'longjump' && ctx.metrics.distance >= 5,
+    taskRule: { on: 'longjump' },
+    check: (ctx) => ctx.metrics.distance >= 5,
   },
   {
     id: 'jump_sticky_landing',
@@ -309,9 +297,8 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Sticky Landing',
     description: 'Left the ground, returned upright, stayed alive.',
     flavor: 'triumph',
-    blockedTasks: ['jump'],
+    taskRule: { on: 'jump' },
     check: (ctx) =>
-      ctx.task === 'jump' &&
       !ctx.metrics.fell &&
       ctx.metrics.airTime >= 0.5 &&
       ctx.metrics.uprightQuality >= 0.7,
@@ -322,9 +309,8 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Short Hop',
     description: 'Technically left the ground. Barely.',
     flavor: 'mishap',
-    blockedTasks: [],
+    taskRule: { on: 'jump' },
     check: (ctx) =>
-      ctx.task === 'jump' &&
       ctx.metrics.airTime < 0.3 &&
       ctx.metrics.distance < 1,
   },
@@ -334,9 +320,9 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Off-Task Hover',
     description: 'Extended float time while not training hang at all.',
     flavor: 'triumph',
-    blockedTasks: ['hang'],
+    taskRule: { outside: ['hang'] },
     check: (ctx) =>
-      ctx.task !== 'hang' && ctx.metrics.airTime >= 2,
+      ctx.metrics.airTime >= 2,
   },
   {
     id: 'jump_peak_bounce',
@@ -344,9 +330,9 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Peak Bounce',
     description: 'Reached impressive altitude on the jump task.',
     flavor: 'triumph',
-    blockedTasks: ['jump'],
+    taskRule: { on: 'jump' },
     check: (ctx) =>
-      ctx.task === 'jump' && ctx.metrics.peakHeight >= 3,
+      ctx.metrics.peakHeight >= 3,
   },
   {
     id: 'jump_foot_frenzy',
@@ -354,9 +340,9 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Foot Frenzy',
     description: 'Churned the ground before finally leaving it.',
     flavor: 'mishap',
-    blockedTasks: [],
+    taskRule: { on: 'jump' },
     check: (ctx) =>
-      ctx.task === 'jump' && ctx.metrics.footLifts >= 15,
+      ctx.metrics.footLifts >= 15,
   },
   {
     id: 'jump_rough_bounce',
@@ -364,9 +350,9 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Rough Bounce',
     description: 'Caught air on terrain that was not cooperating.',
     flavor: 'mishap',
-    blockedTasks: ['rough'],
+    taskRule: { on: 'rough' },
     check: (ctx) =>
-      ctx.task === 'rough' && ctx.metrics.airTime >= 0.8,
+      ctx.metrics.airTime >= 0.8,
   },
   {
     id: 'jump_run_leap',
@@ -374,9 +360,9 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Runway Leap',
     description: 'Sprinted into an unplanned jump.',
     flavor: 'triumph',
-    blockedTasks: ['jump', 'hang'],
+    taskRule: { on: 'run' },
     check: (ctx) =>
-      ctx.task === 'run' && ctx.metrics.airTime >= 1.0,
+      ctx.metrics.airTime >= 1.0,
   },
   {
     id: 'jump_climb_launch',
@@ -384,9 +370,9 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Cliff Launch',
     description: 'Used a climb session as a launch pad.',
     flavor: 'triumph',
-    blockedTasks: ['jump'],
+    taskRule: { on: 'climb' },
     check: (ctx) =>
-      ctx.task === 'climb' && ctx.metrics.airTime >= 0.6,
+      ctx.metrics.airTime >= 0.6,
   },
   {
     id: 'jump_precision_land',
@@ -394,9 +380,8 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Precision Landing',
     description: 'Long jump with distance nailed in the sweet spot.',
     flavor: 'triumph',
-    blockedTasks: ['longjump'],
+    taskRule: { on: 'longjump' },
     check: (ctx) =>
-      ctx.task === 'longjump' &&
       ctx.metrics.distance >= 6 &&
       !ctx.metrics.fell,
   },
@@ -406,9 +391,8 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Jump Disaster',
     description: 'Committed to the jump and paid the price.',
     flavor: 'disaster',
-    blockedTasks: [],
+    taskRule: { on: 'jump' },
     check: (ctx) =>
-      ctx.task === 'jump' &&
       ctx.metrics.fell &&
       ctx.metrics.airTime >= 0.5,
   },
@@ -418,9 +402,9 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Mean Altitude',
     description: 'Stayed high on average while airborne.',
     flavor: 'triumph',
-    blockedTasks: ['jump'],
+    taskRule: { on: 'jump' },
     check: (ctx) =>
-      ctx.task === 'jump' && ctx.metrics.meanAirHeight >= 1.5,
+      ctx.metrics.meanAirHeight >= 1.5,
   },
 
   // ── Flight (15) ────────────────────────────────────────────────────────
@@ -430,10 +414,10 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Grounded Eagle',
     description: 'Wings installed. Takeoff postponed indefinitely.',
     flavor: 'mishap',
-    blockedTasks: [],
+    taskRule: { on: 'flight' },
     requiresAero: true,
     check: (ctx) =>
-      ctx.task === 'flight' && ctx.metrics.airTime < FLIGHT_GROUNDED_AIR,
+      ctx.metrics.airTime < FLIGHT_GROUNDED_AIR,
   },
   {
     id: 'flight_feather',
@@ -441,10 +425,10 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Feather Fall',
     description: 'A long float discovered off-task.',
     flavor: 'triumph',
-    blockedTasks: ['flight'],
+    taskRule: { outside: ['flight', 'flight_height', 'flight_distance', 'flight_wing', 'flight_glider', 'flight_para'] },
     requiresAero: true,
     check: (ctx) =>
-      ctx.task !== 'flight' && ctx.metrics.airTime >= FLIGHT_FEATHER_AIR,
+      ctx.metrics.airTime >= FLIGHT_FEATHER_AIR,
   },
   {
     id: 'flight_sustained',
@@ -452,10 +436,10 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Sustained Glide',
     description: 'Kept the wings working for a respectable stretch.',
     flavor: 'triumph',
-    blockedTasks: ['flight'],
+    taskRule: { on: 'flight' },
     requiresAero: true,
     check: (ctx) =>
-      ctx.task === 'flight' && ctx.metrics.airTime >= 3,
+      ctx.metrics.airTime >= 3,
   },
   {
     id: 'flight_cruise',
@@ -463,10 +447,10 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Cruise Altitude',
     description: 'Maintained a lofty mean height while aloft.',
     flavor: 'triumph',
-    blockedTasks: ['flight'],
+    taskRule: { on: 'flight' },
     requiresAero: true,
     check: (ctx) =>
-      ctx.task === 'flight' && ctx.metrics.meanAirHeight >= 2,
+      ctx.metrics.meanAirHeight >= 2,
   },
   {
     id: 'flight_stall',
@@ -474,10 +458,9 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Aero Stall',
     description: 'Airborne but barely moving — classic stall energy.',
     flavor: 'mishap',
-    blockedTasks: [],
+    taskRule: { on: 'flight' },
     requiresAero: true,
     check: (ctx) =>
-      ctx.task === 'flight' &&
       ctx.metrics.airTime >= 1 &&
       ctx.metrics.peakSpeed < 1,
   },
@@ -487,10 +470,9 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Surprise Glide',
     description: 'Gliding discovered while training another discipline.',
     flavor: 'triumph',
-    blockedTasks: ['flight'],
+    taskRule: { outside: ['flight', 'flight_height', 'flight_distance', 'flight_wing', 'flight_glider', 'flight_para'] },
     requiresAero: true,
     check: (ctx) =>
-      ctx.task !== 'flight' &&
       ctx.metrics.airTime >= 1.5 &&
       ctx.metrics.meanAirHeight >= 1,
   },
@@ -500,10 +482,10 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'High Wind',
     description: 'Punched through to serious altitude under flight training.',
     flavor: 'triumph',
-    blockedTasks: ['flight'],
+    taskRule: { on: 'flight' },
     requiresAero: true,
     check: (ctx) =>
-      ctx.task === 'flight' && ctx.metrics.peakHeight >= 4,
+      ctx.metrics.peakHeight >= 4,
   },
   {
     id: 'flight_ground_touch',
@@ -511,10 +493,9 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Hard Landing',
     description: 'Flew, then met the ground with enthusiasm.',
     flavor: 'disaster',
-    blockedTasks: [],
+    taskRule: { on: 'flight' },
     requiresAero: true,
     check: (ctx) =>
-      ctx.task === 'flight' &&
       ctx.metrics.airTime >= 0.5 &&
       ctx.metrics.fell,
   },
@@ -524,11 +505,11 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Motor Lift',
     description: 'Wheels and wings in one chaotic episode.',
     flavor: 'mishap',
-    blockedTasks: ['flight', 'motor'],
+    taskRule: { on: 'motor' },
     requiresAero: true,
     requiresWheels: true,
     check: (ctx) =>
-      ctx.task === 'motor' && ctx.metrics.airTime >= 0.8,
+      ctx.metrics.airTime >= 0.8,
   },
   {
     id: 'flight_speed_bird',
@@ -536,10 +517,10 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Speed Bird',
     description: 'Fast and briefly airborne on the speed task.',
     flavor: 'triumph',
-    blockedTasks: ['flight'],
+    taskRule: { on: 'speed' },
     requiresAero: true,
     check: (ctx) =>
-      ctx.task === 'speed' && ctx.metrics.airTime >= 1,
+      ctx.metrics.airTime >= 1,
   },
   {
     id: 'flight_climb_soar',
@@ -547,10 +528,10 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Cliff Soarer',
     description: 'Used a climb to catch unexpected lift.',
     flavor: 'triumph',
-    blockedTasks: ['flight'],
+    taskRule: { on: 'climb' },
     requiresAero: true,
     check: (ctx) =>
-      ctx.task === 'climb' && ctx.metrics.airTime >= 1.2,
+      ctx.metrics.airTime >= 1.2,
   },
   {
     id: 'flight_long_float',
@@ -558,10 +539,10 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Long Float',
     description: 'An extended aerial session under dedicated flight training.',
     flavor: 'triumph',
-    blockedTasks: ['flight'],
+    taskRule: { on: 'flight' },
     requiresAero: true,
     check: (ctx) =>
-      ctx.task === 'flight' && ctx.metrics.airTime >= 4,
+      ctx.metrics.airTime >= 4,
   },
   {
     id: 'flight_penalty_drift',
@@ -569,10 +550,10 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Penalty Drift',
     description: 'Drifted through restricted airspace.',
     flavor: 'disaster',
-    blockedTasks: [],
+    taskRule: { on: 'flight' },
     requiresAero: true,
     check: (ctx) =>
-      ctx.task === 'flight' && ctx.metrics.regionPenalty >= 1,
+      ctx.metrics.regionPenalty >= 1,
   },
   {
     id: 'flight_reward_thermal',
@@ -580,10 +561,9 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Thermal Hunter',
     description: 'Found a reward zone while riding the air.',
     flavor: 'triumph',
-    blockedTasks: [],
+    taskRule: { on: 'flight' },
     requiresAero: true,
     check: (ctx) =>
-      ctx.task === 'flight' &&
       ctx.metrics.regionReward >= 1 &&
       ctx.metrics.airTime >= 0.5,
   },
@@ -593,10 +573,10 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Rough Gust',
     description: 'Caught lift on rough terrain without trying.',
     flavor: 'triumph',
-    blockedTasks: ['flight'],
+    taskRule: { on: 'rough' },
     requiresAero: true,
     check: (ctx) =>
-      ctx.task === 'rough' && ctx.metrics.airTime >= 1,
+      ctx.metrics.airTime >= 1,
   },
 
   // ── Climb (15) ─────────────────────────────────────────────────────────
@@ -606,9 +586,8 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Summit Retreat',
     description: 'Reached up… then ended near where you started.',
     flavor: 'mishap',
-    blockedTasks: [],
+    taskRule: { on: 'climb' },
     check: (ctx) =>
-      ctx.task === 'climb' &&
       ctx.metrics.peakHeight >= CLIMB_PEAK_MIN &&
       Math.abs(ctx.metrics.distance) < CLIMB_END_DIST_MAX,
   },
@@ -618,9 +597,8 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'True Summit',
     description: 'Climbed high and moved forward with purpose.',
     flavor: 'triumph',
-    blockedTasks: ['climb'],
+    taskRule: { on: 'climb' },
     check: (ctx) =>
-      ctx.task === 'climb' &&
       ctx.metrics.peakHeight >= 3 &&
       ctx.metrics.distance >= 2 &&
       !ctx.metrics.fell,
@@ -631,9 +609,8 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Hang On',
     description: 'Stayed upright through a demanding ascent.',
     flavor: 'triumph',
-    blockedTasks: ['climb'],
+    taskRule: { on: 'climb' },
     check: (ctx) =>
-      ctx.task === 'climb' &&
       ctx.metrics.uprightQuality >= 0.8 &&
       !ctx.metrics.fell &&
       ctx.metrics.peakHeight >= 1.5,
@@ -644,9 +621,8 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Summit Slide',
     description: 'Peaked, then slid back down in disgrace.',
     flavor: 'disaster',
-    blockedTasks: [],
+    taskRule: { on: 'climb' },
     check: (ctx) =>
-      ctx.task === 'climb' &&
       ctx.metrics.peakHeight >= 2 &&
       Math.abs(ctx.metrics.distance) < 0.5 &&
       ctx.metrics.fell,
@@ -657,9 +633,8 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Steady Ascent',
     description: 'Controlled climb with solid posture.',
     flavor: 'triumph',
-    blockedTasks: ['climb'],
+    taskRule: { on: 'climb' },
     check: (ctx) =>
-      ctx.task === 'climb' &&
       ctx.metrics.peakHeight >= 2 &&
       ctx.metrics.uprightQuality >= 0.75,
   },
@@ -669,9 +644,9 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Off-Task Peak',
     description: 'Reached serious height while not training climb.',
     flavor: 'triumph',
-    blockedTasks: ['climb'],
+    taskRule: { outside: ['climb'] },
     check: (ctx) =>
-      ctx.task !== 'climb' && ctx.metrics.peakHeight >= 2.5,
+      ctx.metrics.peakHeight >= 2.5,
   },
   {
     id: 'climb_rough_scramble',
@@ -679,9 +654,9 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Rough Scramble',
     description: 'Scrambled upward on hostile terrain.',
     flavor: 'triumph',
-    blockedTasks: ['climb'],
+    taskRule: { on: 'rough' },
     check: (ctx) =>
-      ctx.task === 'rough' && ctx.metrics.peakHeight >= 1.5,
+      ctx.metrics.peakHeight >= 1.5,
   },
   {
     id: 'climb_jump_boost',
@@ -689,9 +664,9 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Jump Boost',
     description: 'Used vertical jump momentum to gain height.',
     flavor: 'triumph',
-    blockedTasks: ['climb'],
+    taskRule: { on: 'jump' },
     check: (ctx) =>
-      ctx.task === 'jump' && ctx.metrics.peakHeight >= 2,
+      ctx.metrics.peakHeight >= 2,
   },
   {
     id: 'climb_motor_ramp',
@@ -699,10 +674,10 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Ramp Climber',
     description: 'Drove wheels up an incline like it was a stunt.',
     flavor: 'mishap',
-    blockedTasks: ['climb'],
+    taskRule: { on: 'motor' },
     requiresWheels: true,
     check: (ctx) =>
-      ctx.task === 'motor' && ctx.metrics.peakHeight >= 1.5,
+      ctx.metrics.peakHeight >= 1.5,
   },
   {
     id: 'climb_foot_grip',
@@ -710,9 +685,8 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Foot Grip',
     description: 'Many foot contacts powering a vertical push.',
     flavor: 'triumph',
-    blockedTasks: [],
+    taskRule: { on: 'climb' },
     check: (ctx) =>
-      ctx.task === 'climb' &&
       ctx.metrics.footLifts >= 10 &&
       ctx.metrics.peakHeight >= 1.5,
   },
@@ -722,9 +696,9 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Zone Climber',
     description: 'Claimed a reward zone mid-ascent.',
     flavor: 'triumph',
-    blockedTasks: [],
+    taskRule: { on: 'climb' },
     check: (ctx) =>
-      ctx.task === 'climb' && ctx.metrics.regionReward >= 1,
+      ctx.metrics.regionReward >= 1,
   },
   {
     id: 'climb_penalty_fall',
@@ -732,9 +706,9 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Penalty Fall',
     description: 'Racked up region penalties on the way down.',
     flavor: 'disaster',
-    blockedTasks: [],
+    taskRule: { on: 'climb' },
     check: (ctx) =>
-      ctx.task === 'climb' && ctx.metrics.regionPenalty >= 1.5,
+      ctx.metrics.regionPenalty >= 1.5,
   },
   {
     id: 'climb_speed_hill',
@@ -742,9 +716,9 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Speed Hill',
     description: 'Hit a hill at speed without switching tasks.',
     flavor: 'triumph',
-    blockedTasks: ['climb'],
+    taskRule: { on: 'speed' },
     check: (ctx) =>
-      ctx.task === 'speed' && ctx.metrics.peakHeight >= 1.8,
+      ctx.metrics.peakHeight >= 1.8,
   },
   {
     id: 'climb_stay_up',
@@ -752,9 +726,9 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Stay Elevated',
     description: 'Held height during a stay session.',
     flavor: 'triumph',
-    blockedTasks: ['climb', 'stay'],
+    taskRule: { on: 'stay' },
     check: (ctx) =>
-      ctx.task === 'stay' && ctx.metrics.peakHeight >= 1.2,
+      ctx.metrics.peakHeight >= 1.2,
   },
   {
     id: 'climb_long_ascent',
@@ -762,9 +736,9 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Long Ascent',
     description: 'An exceptionally tall climb under dedicated training.',
     flavor: 'triumph',
-    blockedTasks: ['climb'],
+    taskRule: { on: 'climb' },
     check: (ctx) =>
-      ctx.task === 'climb' && ctx.metrics.peakHeight >= 4,
+      ctx.metrics.peakHeight >= 4,
   },
 
   // ── Motor (15) ─────────────────────────────────────────────────────────
@@ -774,10 +748,9 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Wheelie Fail',
     description: 'Wheels yes. Balance no.',
     flavor: 'mishap',
-    blockedTasks: [],
+    taskRule: { on: 'motor' },
     requiresWheels: true,
     check: (ctx) =>
-      ctx.task === 'motor' &&
       ctx.metrics.uprightQuality < MOTOR_UPRIGHT_MAX,
   },
   {
@@ -786,10 +759,9 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Motor Cruise',
     description: 'A long, balanced drive on the motor task.',
     flavor: 'triumph',
-    blockedTasks: ['motor'],
+    taskRule: { on: 'motor' },
     requiresWheels: true,
     check: (ctx) =>
-      ctx.task === 'motor' &&
       ctx.metrics.distance >= 5 &&
       ctx.metrics.uprightQuality >= 0.7 &&
       !ctx.metrics.fell,
@@ -800,10 +772,9 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Motor Flip',
     description: 'Traveled far, then capsized spectacularly.',
     flavor: 'disaster',
-    blockedTasks: [],
+    taskRule: { on: 'motor' },
     requiresWheels: true,
     check: (ctx) =>
-      ctx.task === 'motor' &&
       ctx.metrics.fell &&
       ctx.metrics.distance >= 2,
   },
@@ -813,10 +784,10 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Reverse Gear',
     description: 'Wheels spinning in the wrong direction.',
     flavor: 'mishap',
-    blockedTasks: [],
+    taskRule: { on: 'motor' },
     requiresWheels: true,
     check: (ctx) =>
-      ctx.task === 'motor' && ctx.metrics.distance < -2,
+      ctx.metrics.distance < -2,
   },
   {
     id: 'motor_speedster',
@@ -824,10 +795,10 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Motor Speedster',
     description: 'Peak velocity achieved on the motor task.',
     flavor: 'triumph',
-    blockedTasks: ['motor'],
+    taskRule: { on: 'motor' },
     requiresWheels: true,
     check: (ctx) =>
-      ctx.task === 'motor' && ctx.metrics.peakSpeed >= 5,
+      ctx.metrics.peakSpeed >= 5,
   },
   {
     id: 'motor_off_task_roll',
@@ -835,10 +806,9 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Off-Task Roll',
     description: 'Serious wheel travel discovered away from motor training.',
     flavor: 'triumph',
-    blockedTasks: ['motor'],
+    taskRule: { outside: ['motor', 'motor_ramp', 'motor_gap', 'motor_hurdles', 'motor_sprint', 'roll'] },
     requiresWheels: true,
     check: (ctx) =>
-      ctx.task !== 'motor' &&
       ctx.metrics.distance >= 4 &&
       ctx.metrics.peakSpeed >= 3,
   },
@@ -848,10 +818,9 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Rough Drive',
     description: 'Powered through rough terrain on wheels.',
     flavor: 'triumph',
-    blockedTasks: ['motor'],
+    taskRule: { on: 'rough' },
     requiresWheels: true,
     check: (ctx) =>
-      ctx.task === 'rough' &&
       ctx.metrics.distance >= 3 &&
       !ctx.metrics.fell,
   },
@@ -861,10 +830,10 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Wheel Sprint',
     description: 'Finished a sprint course on wheels.',
     flavor: 'triumph',
-    blockedTasks: ['motor', 'sprint'],
+    taskRule: { on: 'sprint' },
     requiresWheels: true,
     check: (ctx) =>
-      ctx.task === 'sprint' && ctx.metrics.finished,
+      ctx.metrics.finished,
   },
   {
     id: 'motor_jump_ramp',
@@ -872,10 +841,10 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Jump Ramp',
     description: 'Launched off a jump with serious wheel speed.',
     flavor: 'mishap',
-    blockedTasks: ['motor'],
+    taskRule: { on: 'jump' },
     requiresWheels: true,
     check: (ctx) =>
-      ctx.task === 'jump' && ctx.metrics.peakSpeed >= 3,
+      ctx.metrics.peakSpeed >= 3,
   },
   {
     id: 'motor_flight_combo',
@@ -883,10 +852,9 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Flight Combo',
     description: 'Wheels, wings, and questionable physics in one go.',
     flavor: 'mishap',
-    blockedTasks: ['motor', 'flight'],
+    taskRule: { on: 'flight' },
     requiresWheels: true,
     check: (ctx) =>
-      ctx.task === 'flight' &&
       ctx.metrics.peakSpeed >= 2 &&
       ctx.metrics.airTime >= 0.5,
   },
@@ -896,10 +864,10 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Wheel Checkpoint',
     description: 'Tagged a sprint checkpoint while rolling.',
     flavor: 'triumph',
-    blockedTasks: ['motor', 'sprint'],
+    taskRule: { on: 'sprint' },
     requiresWheels: true,
     check: (ctx) =>
-      ctx.task === 'sprint' && ctx.metrics.checkpointsHit >= 1,
+      ctx.metrics.checkpointsHit >= 1,
   },
   {
     id: 'motor_steady_ride',
@@ -907,10 +875,9 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Steady Ride',
     description: 'Composed wheel balance over distance.',
     flavor: 'triumph',
-    blockedTasks: ['motor'],
+    taskRule: { on: 'motor' },
     requiresWheels: true,
     check: (ctx) =>
-      ctx.task === 'motor' &&
       ctx.metrics.uprightQuality >= 0.85 &&
       ctx.metrics.distance >= 3,
   },
@@ -920,10 +887,10 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Penalty Pit',
     description: 'Drove through every penalty zone available.',
     flavor: 'disaster',
-    blockedTasks: [],
+    taskRule: { on: 'motor' },
     requiresWheels: true,
     check: (ctx) =>
-      ctx.task === 'motor' && ctx.metrics.regionPenalty >= 1,
+      ctx.metrics.regionPenalty >= 1,
   },
   {
     id: 'motor_reward_lane',
@@ -931,10 +898,10 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Reward Lane',
     description: 'Snagged a bonus lane while cruising on wheels.',
     flavor: 'triumph',
-    blockedTasks: [],
+    taskRule: { on: 'motor' },
     requiresWheels: true,
     check: (ctx) =>
-      ctx.task === 'motor' && ctx.metrics.regionReward >= 0.5,
+      ctx.metrics.regionReward >= 0.5,
   },
   {
     id: 'motor_longjump_wheels',
@@ -942,10 +909,10 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Wheeled Long Jump',
     description: 'Long jump distance with wheels attached.',
     flavor: 'mishap',
-    blockedTasks: ['motor', 'longjump'],
+    taskRule: { on: 'longjump' },
     requiresWheels: true,
     check: (ctx) =>
-      ctx.task === 'longjump' && ctx.metrics.distance >= 4,
+      ctx.metrics.distance >= 4,
   },
 
   // ── Precision (15) ─────────────────────────────────────────────────────
@@ -955,9 +922,8 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Perfect Sprint',
     description: 'Finished the sprint with an elite time.',
     flavor: 'triumph',
-    blockedTasks: ['sprint'],
+    taskRule: { on: 'sprint' },
     check: (ctx) =>
-      ctx.task === 'sprint' &&
       ctx.metrics.finished &&
       ctx.metrics.finishTime !== null &&
       ctx.metrics.finishTime <= 15,
@@ -968,9 +934,9 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'All Checkpoints',
     description: 'Hit every checkpoint on the course in order.',
     flavor: 'triumph',
-    blockedTasks: ['sprint'],
+    taskRule: { on: 'sprint' },
     check: (ctx) =>
-      ctx.task === 'sprint' && ctx.metrics.checkpointsHit >= 3,
+      ctx.metrics.checkpointsHit >= 3,
   },
   {
     id: 'precision_stay_still',
@@ -978,9 +944,8 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Statue Mode',
     description: 'Barely moved while holding perfect posture.',
     flavor: 'triumph',
-    blockedTasks: ['stay'],
+    taskRule: { on: 'stay' },
     check: (ctx) =>
-      ctx.task === 'stay' &&
       Math.abs(ctx.metrics.distance) < 0.5 &&
       ctx.metrics.uprightQuality >= 0.95,
   },
@@ -990,9 +955,8 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Exact Hang',
     description: 'Hang time landed in the narrow sweet zone.',
     flavor: 'triumph',
-    blockedTasks: ['hang'],
+    taskRule: { on: 'hang' },
     check: (ctx) =>
-      ctx.task === 'hang' &&
       ctx.metrics.airTime >= 1 &&
       ctx.metrics.airTime <= 1.5,
   },
@@ -1002,9 +966,8 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Target Long Jump',
     description: 'Long jump distance dialed into the target band.',
     flavor: 'triumph',
-    blockedTasks: ['longjump'],
+    taskRule: { on: 'longjump' },
     check: (ctx) =>
-      ctx.task === 'longjump' &&
       ctx.metrics.distance >= 6 &&
       ctx.metrics.distance <= 8,
   },
@@ -1014,9 +977,8 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Speed Cap',
     description: 'Peak speed controlled within a tight window.',
     flavor: 'triumph',
-    blockedTasks: ['speed'],
+    taskRule: { on: 'speed' },
     check: (ctx) =>
-      ctx.task === 'speed' &&
       ctx.metrics.peakSpeed >= 3 &&
       ctx.metrics.peakSpeed <= 4.5,
   },
@@ -1026,9 +988,8 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Upright Run',
     description: 'Near-perfect posture over a real distance.',
     flavor: 'triumph',
-    blockedTasks: ['run'],
+    taskRule: { on: 'run' },
     check: (ctx) =>
-      ctx.task === 'run' &&
       ctx.metrics.uprightQuality >= 0.95 &&
       ctx.metrics.distance >= 2,
   },
@@ -1038,9 +999,8 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'No Fall Run',
     description: 'Long run with active footwork and zero falls.',
     flavor: 'triumph',
-    blockedTasks: ['run'],
+    taskRule: { on: 'run' },
     check: (ctx) =>
-      ctx.task === 'run' &&
       ctx.metrics.distance >= 5 &&
       !ctx.metrics.fell &&
       ctx.metrics.footLifts >= 5,
@@ -1051,9 +1011,8 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Clean Run',
     description: 'Bonus zones collected with zero penalties.',
     flavor: 'triumph',
-    blockedTasks: [],
+    taskRule: { on: 'run' },
     check: (ctx) =>
-      ctx.task === 'run' &&
       ctx.metrics.regionPenalty === 0 &&
       ctx.metrics.regionReward >= 1 &&
       ctx.metrics.distance >= 2,
@@ -1064,9 +1023,8 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Finish Line',
     description: 'Completed the course with multiple checkpoints.',
     flavor: 'triumph',
-    blockedTasks: ['sprint'],
+    taskRule: { on: 'sprint' },
     check: (ctx) =>
-      ctx.task === 'sprint' &&
       ctx.metrics.finished &&
       ctx.metrics.checkpointsHit >= 2,
   },
@@ -1076,9 +1034,8 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Minimal Air',
     description: 'Jump airtime held in a razor-thin band.',
     flavor: 'triumph',
-    blockedTasks: ['jump'],
+    taskRule: { on: 'jump' },
     check: (ctx) =>
-      ctx.task === 'jump' &&
       ctx.metrics.airTime >= 0.4 &&
       ctx.metrics.airTime <= 0.6,
   },
@@ -1088,9 +1045,8 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Climb Control',
     description: 'High climb with exceptional posture control.',
     flavor: 'triumph',
-    blockedTasks: ['climb'],
+    taskRule: { on: 'climb' },
     check: (ctx) =>
-      ctx.task === 'climb' &&
       ctx.metrics.peakHeight >= 2 &&
       ctx.metrics.uprightQuality >= 0.9,
   },
@@ -1100,10 +1056,10 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Motor Balance',
     description: 'Elite wheel balance on the motor task.',
     flavor: 'triumph',
-    blockedTasks: ['motor'],
+    taskRule: { on: 'motor' },
     requiresWheels: true,
     check: (ctx) =>
-      ctx.task === 'motor' && ctx.metrics.uprightQuality >= 0.9,
+      ctx.metrics.uprightQuality >= 0.9,
   },
   {
     id: 'precision_flight_altitude',
@@ -1111,10 +1067,9 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Altitude Window',
     description: 'Mean flight height held in the target band.',
     flavor: 'triumph',
-    blockedTasks: ['flight'],
+    taskRule: { on: 'flight' },
     requiresAero: true,
     check: (ctx) =>
-      ctx.task === 'flight' &&
       ctx.metrics.meanAirHeight >= 1.5 &&
       ctx.metrics.meanAirHeight <= 2.5,
   },
@@ -1124,8 +1079,8 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Surprise Finish',
     description: 'Crossed a finish line while training something else.',
     flavor: 'triumph',
-    blockedTasks: ['sprint'],
-    check: (ctx) => ctx.task !== 'sprint' && ctx.metrics.finished,
+    taskRule: { outside: ['sprint', 'motor_sprint'] },
+    check: (ctx) => ctx.metrics.finished,
   },
 
   // ── Meta (10) ──────────────────────────────────────────────────────────
@@ -1135,7 +1090,6 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Trophy Collector',
     description: 'Three secrets in the ledger. The cabinet is growing.',
     flavor: 'triumph',
-    blockedTasks: [],
     isMeta: true,
     check: (ctx) => ctx.priorDiscoveryCount >= COLLECTOR_MIN,
   },
@@ -1145,7 +1099,6 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Curator',
     description: 'Ten discoveries logged. The cabinet has personality.',
     flavor: 'triumph',
-    blockedTasks: [],
     isMeta: true,
     check: (ctx) => ctx.priorDiscoveryCount >= 10,
   },
@@ -1155,7 +1108,6 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Archivist',
     description: 'Twenty-five trophies. A serious collection.',
     flavor: 'triumph',
-    blockedTasks: [],
     isMeta: true,
     check: (ctx) => ctx.priorDiscoveryCount >= 25,
   },
@@ -1165,7 +1117,6 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Half Century',
     description: 'Fifty secrets found. The hunt continues.',
     flavor: 'triumph',
-    blockedTasks: [],
     isMeta: true,
     check: (ctx) => ctx.priorDiscoveryCount >= 50,
   },
@@ -1175,7 +1126,6 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Locomotion Fan',
     description: 'Five locomotion trophies collected.',
     flavor: 'triumph',
-    blockedTasks: [],
     isMeta: true,
     check: (ctx) => discoveredInCategory(ctx, 'locomotion', 5),
   },
@@ -1185,7 +1135,6 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Jump Fan',
     description: 'Five jump trophies collected.',
     flavor: 'triumph',
-    blockedTasks: [],
     isMeta: true,
     check: (ctx) => discoveredInCategory(ctx, 'jump', 5),
   },
@@ -1195,7 +1144,6 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Flight Fan',
     description: 'Five flight trophies collected.',
     flavor: 'triumph',
-    blockedTasks: [],
     isMeta: true,
     check: (ctx) => discoveredInCategory(ctx, 'flight', 5),
   },
@@ -1205,7 +1153,6 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Triumph Streak',
     description: 'Five triumph-flavor discoveries on the shelf.',
     flavor: 'triumph',
-    blockedTasks: [],
     isMeta: true,
     check: (ctx) => discoveredFlavorCount(ctx, 'triumph', 5),
   },
@@ -1215,7 +1162,6 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Disaster Magnet',
     description: 'Five disaster-flavor trophies. Chaos collector.',
     flavor: 'mishap',
-    blockedTasks: [],
     isMeta: true,
     check: (ctx) => discoveredFlavorCount(ctx, 'disaster', 5),
   },
@@ -1225,7 +1171,6 @@ export const SECRET_GOALS: SecretGoalDefinition[] = [
     title: 'Completionist',
     description: 'Ninety-nine secrets found. One slot remains.',
     flavor: 'triumph',
-    blockedTasks: [],
     isMeta: true,
     check: (ctx) => ctx.priorDiscoveryCount >= 99,
   },
