@@ -137,7 +137,10 @@ function useInspect(p: CreatureBuilderInspectProps) {
 
 
 /** Build-dock tool extras: cloth pins, solid strut, undo / clear, hints. */
-export function CreatureBuilderToolsExtras(props: CreatureBuilderInspectProps) {
+export function CreatureBuilderToolsExtras({
+  controlsInHeader,
+  ...props
+}: CreatureBuilderInspectProps & { controlsInHeader?: boolean }) {
   const {
     tool,
     editPhysics,
@@ -153,11 +156,8 @@ export function CreatureBuilderToolsExtras(props: CreatureBuilderInspectProps) {
     commitDesign,
     setSelection,
     boneRigid,
-    setBoneRigid,
     boneGuide,
-    setBoneGuide,
     boneGuideFixed,
-    setBoneGuideFixed,
     undo,
     undoCount,
     clearDesign,
@@ -254,58 +254,7 @@ export function CreatureBuilderToolsExtras(props: CreatureBuilderInspectProps) {
                   </div>
                 </div>
               )}
-              {isFeatureEnabled("rigidStruts") && tool === "bone" && (
-                <label
-                  className="toggle-row"
-                  title="Solid strut: fixed link between joints (no bend, no muscle/aero). Use for triangles and squares."
-                >
-                  <input
-                    type="checkbox"
-                    checked={boneRigid}
-                    onChange={(e) => {
-                      const on = e.target.checked;
-                      setBoneRigid(on);
-                      if (on) setBoneGuide(false);
-                    }}
-                    disabled={editPhysics}
-                  />
-                  Solid strut
-                </label>
-              )}
-              {isFeatureEnabled("guideRingBones") && tool === "bone" && (
-                <>
-                  <label
-                    className="toggle-row"
-                    title="Guide ring: midpoint bearing joint + two halves. Draw a bone through the ring to make it slide."
-                  >
-                    <input
-                      type="checkbox"
-                      checked={boneGuide}
-                      onChange={(e) => {
-                        const on = e.target.checked;
-                        setBoneGuide(on);
-                        if (on) setBoneRigid(false);
-                      }}
-                      disabled={editPhysics}
-                    />
-                    Guide ring
-                  </label>
-                  {boneGuide && (
-                    <label
-                      className="toggle-row"
-                      title="Fixed: halves are rigid struts (solid bar). Hinge: halves can fold at the ring."
-                    >
-                      <input
-                        type="checkbox"
-                        checked={boneGuideFixed}
-                        onChange={(e) => setBoneGuideFixed(e.target.checked)}
-                        disabled={editPhysics}
-                      />
-                      Fixed guide (no fold)
-                    </label>
-                  )}
-                </>
-              )}
+              {!controlsInHeader && tool === "bone" && <BoneToolOptions {...props} />}
               <div className="button-row" style={{ marginTop: "0.45rem" }}>
                 <button
                   type="button"
@@ -497,8 +446,588 @@ export function CreatureBuilderOptions(props: CreatureBuilderInspectProps) {
   );
 }
 
+function BoneToolOptions(props: CreatureBuilderInspectProps) {
+  const {
+    editPhysics,
+    boneRigid,
+    setBoneRigid,
+    boneGuide,
+    setBoneGuide,
+    boneGuideFixed,
+    setBoneGuideFixed,
+  } = props;
+  return (
+    <>
+      {isFeatureEnabled("rigidStruts") && (
+        <label
+          className="toggle-row"
+          title="Solid strut: fixed link between joints (no bend, no muscle/aero). Use for triangles and squares."
+        >
+          <input
+            type="checkbox"
+            checked={boneRigid}
+            onChange={(e) => {
+              const on = e.target.checked;
+              setBoneRigid(on);
+              if (on) setBoneGuide(false);
+            }}
+            disabled={editPhysics}
+          />
+          Solid strut
+        </label>
+      )}
+      {isFeatureEnabled("guideRingBones") && (
+        <>
+          <label
+            className="toggle-row"
+            title="Guide ring: midpoint bearing joint + two halves. Draw a bone through the ring to make it slide."
+          >
+            <input
+              type="checkbox"
+              checked={boneGuide}
+              onChange={(e) => {
+                const on = e.target.checked;
+                setBoneGuide(on);
+                if (on) setBoneRigid(false);
+              }}
+              disabled={editPhysics}
+            />
+            Guide ring
+          </label>
+          {boneGuide && (
+            <label
+              className="toggle-row"
+              title="Fixed: halves are rigid struts (solid bar). Hinge: halves can fold at the ring."
+            >
+              <input
+                type="checkbox"
+                checked={boneGuideFixed}
+                onChange={(e) => setBoneGuideFixed(e.target.checked)}
+                disabled={editPhysics}
+              />
+              Fixed guide (no fold)
+            </label>
+          )}
+        </>
+      )}
+    </>
+  );
+}
+
+function JointControls({
+  design,
+  commitDesign,
+  setSelection,
+  editPhysics,
+  skill,
+  joint,
+  compact = false,
+}: CreatureBuilderInspectProps & { joint: CreatureDesign["joints"][number]; compact?: boolean }) {
+  const halvesHaveMuscle = design.bones.some(
+    (b) =>
+      (b.startJointId === joint.id ||
+        b.endJointId === joint.id) &&
+      boneHasMuscle(design, b.id),
+  );
+  return (
+    <>
+      {isFeatureEnabled("editorMultiSelectTransforms") && (
+        <div className="button-row wrap">
+          <button
+            type="button"
+            disabled={editPhysics}
+            onClick={() => {
+              const result = duplicateSelection(design, [
+                joint.id,
+              ]);
+              commitDesign(result.design);
+              setSelection(
+                jointsSelection(result.newJointIds),
+              );
+            }}
+            title="Ctrl+D"
+          >
+            Copy
+          </button>
+          <button
+            type="button"
+            disabled={editPhysics}
+            onClick={() => {
+              const result = mirrorDuplicateSelection(
+                design,
+                [joint.id],
+              );
+              commitDesign(result.design);
+              setSelection(
+                jointsSelection(result.newJointIds),
+              );
+            }}
+            title="Ctrl+M"
+          >
+            Mirror
+          </button>
+        </div>
+      )}
+      <label className="toggle-row">
+        <input
+          type="checkbox"
+          checked={!!joint.isFoot}
+          onChange={() =>
+            commitDesign(
+              updateJoint(design, joint.id, {
+                isFoot: !joint.isFoot,
+              }),
+            )
+          }
+        />
+        Mark as foot
+      </label>
+      {isFeatureEnabled("guideRingBones") && (
+        <>
+          <label
+            className="toggle-row"
+            title="Guide ring: linear bearing that through-bones can slide through."
+          >
+            <input
+              type="checkbox"
+              checked={!!joint.isGuideRing}
+              onChange={() =>
+                commitDesign(
+                  updateJoint(design, joint.id, {
+                    isGuideRing: !joint.isGuideRing,
+                    guideRingMode: joint.isGuideRing
+                      ? undefined
+                      : joint.guideRingMode,
+                  }),
+                )
+              }
+            />
+            Guide ring
+          </label>
+          {!!joint.isGuideRing && (
+            <label
+              className="toggle-row"
+              title={
+                halvesHaveMuscle
+                  ? "Remove muscles from guide halves before locking fixed."
+                  : "Fixed: halves are rigid struts. Hinge: halves can fold."
+              }
+            >
+              <input
+                type="checkbox"
+                checked={joint.guideRingMode === "fixed"}
+                disabled={editPhysics || halvesHaveMuscle}
+                onChange={(e) =>
+                  commitDesign(
+                    updateJoint(design, joint.id, {
+                      guideRingMode: e.target.checked
+                        ? "fixed"
+                        : "hinge",
+                    }),
+                  )
+                }
+              />
+              Fixed (no fold)
+            </label>
+          )}
+        </>
+      )}
+      <label className="toggle-row">
+        <input
+          type="checkbox"
+          checked={!!joint.isHead}
+          onChange={() =>
+            commitDesign(
+              updateJoint(design, joint.id, {
+                isHead: !joint.isHead,
+              }),
+            )
+          }
+        />
+        Mark as head
+      </label>
+      {isFeatureEnabled("boxingMode") && (
+        <>
+          <label className="toggle-row">
+            <input
+              type="checkbox"
+              checked={!!joint.isGlove}
+              onChange={() =>
+                commitDesign(
+                  updateJoint(design, joint.id, {
+                    isGlove: !joint.isGlove,
+                  }),
+                )
+              }
+            />
+            Boxing glove
+          </label>
+          <label className="toggle-row">
+            <input
+              type="checkbox"
+              checked={!!joint.isHitTarget}
+              onChange={() =>
+                commitDesign(
+                  updateJoint(design, joint.id, {
+                    isHitTarget: !joint.isHitTarget,
+                    hitValue: joint.isHitTarget
+                      ? undefined
+                      : (joint.hitValue ?? 1),
+                  }),
+                )
+              }
+            />
+            Boxing hit target
+          </label>
+          {!!joint.isHitTarget && (
+            <label className="slider-row">
+              <span>Target points</span>
+              <input
+                type="range"
+                min={1}
+                max={5}
+                step={1}
+                value={joint.hitValue ?? 1}
+                onChange={(e) =>
+                  commitDesign(
+                    updateJoint(design, joint.id, {
+                      hitValue: Number(e.target.value),
+                    }),
+                  )
+                }
+              />
+              <span className="val">{joint.hitValue ?? 1}</span>
+            </label>
+          )}
+        </>
+      )}
+      {isFeatureEnabled("joustingMode") && skill === "jousting" && (
+        <>
+          <label className="toggle-row">
+            <input
+              type="checkbox"
+              checked={!!joint.isLance}
+              onChange={() =>
+                commitDesign(
+                  updateJoint(design, joint.id, {
+                    isLance: !joint.isLance,
+                  }),
+                )
+              }
+            />
+            Jousting lance
+          </label>
+          <label className="toggle-row">
+            <input
+              type="checkbox"
+              checked={!!joint.isHitTarget}
+              onChange={() =>
+                commitDesign(
+                  updateJoint(design, joint.id, {
+                    isHitTarget: !joint.isHitTarget,
+                    hitValue: joint.isHitTarget
+                      ? undefined
+                      : (joint.hitValue ?? 1),
+                  }),
+                )
+              }
+            />
+            Rider / hit target
+          </label>
+          {!compact && <p className="hint muted">
+            The rider must be a Head that is also a Hit Target,
+            and the highest joint on the creature.
+          </p>}
+        </>
+      )}
+      {isFeatureEnabled("googlyEyes") && (
+        <label className="toggle-row">
+          <input
+            type="checkbox"
+            checked={jointHasGooglyEyes(
+              design.appearance,
+              joint.id,
+            )}
+            onChange={(e) => {
+              const base =
+                design.appearance ?? emptyAppearance();
+              commitDesign({
+                ...design,
+                appearance: setJointGooglyEyes(
+                  base,
+                  joint.id,
+                  e.target.checked,
+                ),
+              });
+            }}
+          />
+          Googly eyes
+        </label>
+      )}
+      <label className="toggle-row">
+        <input
+          type="checkbox"
+          checked={!!joint.isWheel}
+          onChange={() =>
+            commitDesign(
+              updateJoint(design, joint.id, {
+                isWheel: !joint.isWheel,
+                wheelDrive: joint.isWheel
+                  ? undefined
+                  : 'motor',
+                motorStrength: joint.isWheel
+                  ? undefined
+                  : (joint.motorStrength ?? 36),
+              }),
+            )
+          }
+        />
+        Wheel
+      </label>
+      {joint.isWheel && isFeatureEnabled('freeWheels') && (
+        <label className="slider-row">
+          <span>Drive</span>
+          <select
+            value={
+              joint.wheelDrive === 'free' ? 'free' : 'motor'
+            }
+            onChange={(e) => {
+              const mode = e.target.value as 'motor' | 'free';
+              commitDesign(
+                updateJoint(design, joint.id, {
+                  wheelDrive: mode,
+                  motorStrength:
+                    mode === 'free'
+                      ? undefined
+                      : (joint.motorStrength ?? 36),
+                }),
+              );
+            }}
+            title="Motor wheels get brain torque. Free wheels roll from body motion and friction only."
+          >
+            <option value="motor">Motor</option>
+            <option value="free">Free (friction)</option>
+          </select>
+        </label>
+      )}
+      {joint.isWheel &&
+        joint.wheelDrive !== 'free' && (
+        <label className="slider-row">
+          <span>Torque</span>
+          <input
+            type="range"
+            min={MOTOR_TORQUE_MIN}
+            max={MOTOR_TORQUE_MAX}
+            step={1}
+            value={joint.motorStrength ?? 36}
+            onChange={(e) =>
+              commitDesign(
+                updateJoint(design, joint.id, {
+                  motorStrength: Number(e.target.value),
+                }),
+              )
+            }
+          />
+          <span className="val">
+            {joint.motorStrength ?? 36}
+          </span>
+        </label>
+      )}
+    </>
+  );
+}
+
+function BoneControls({
+  design,
+  commitDesign,
+  editPhysics,
+  bone,
+  compact = false,
+}: CreatureBuilderInspectProps & { bone: CreatureDesign["bones"][number]; compact?: boolean }) {
+  const structural = isFeatureEnabled("structuralAeroParts");
+  const isStrut =
+    isFeatureEnabled("rigidStruts") && bone.rigid === true;
+  const hasMuscle = boneHasMuscle(design, bone.id);
+  const hasAero = (bone.aeroArea ?? 0) > 0;
+  const guideRings = design.joints.filter(
+    (joint) => joint.isGuideRing && joint.id !== bone.startJointId && joint.id !== bone.endJointId,
+  );
+  const selectedRings = slidingGuideRingIds(bone);
+
+  return (
+    <>
+      {isFeatureEnabled("rigidStruts") && (
+        <label
+          className="toggle-row"
+          title={
+            hasMuscle
+              ? "Remove muscles from this bone before making it a solid strut."
+              : "Solid strut locks the two joints; no bend, muscles, or aero."
+          }
+        >
+          <input
+            type="checkbox"
+            checked={isStrut}
+            disabled={editPhysics || (hasMuscle && !isStrut)}
+            onChange={(e) => {
+              if (e.target.checked && hasMuscle) return;
+              commitDesign(
+                updateBone(design, bone.id, {
+                  rigid: e.target.checked,
+                }),
+              );
+            }}
+          />
+          Solid strut
+        </label>
+      )}
+      {isFeatureEnabled("guideRingBones") && !isStrut && (guideRings.length > 0 || !compact) && (
+        <div className={compact ? "build-ring-controls" : "inspector-block"}>
+          <span className="build-control-label">Slide through rings</span>
+          {!compact && <p className="hint muted">
+            One bone can pass through multiple colinear guide
+            rings (axle through bearings).
+          </p>}
+          {guideRings.map((j) => {
+              const on = selectedRings.includes(j.id);
+              return (
+                <label key={j.id} className="toggle-row">
+                  <input
+                    type="checkbox"
+                    checked={on}
+                    disabled={editPhysics}
+                    onChange={() => {
+                      const next = on
+                        ? selectedRings.filter((id) => id !== j.id)
+                        : [...selectedRings, j.id];
+                      commitDesign(
+                        updateBone(design, bone.id, {
+                          slidesThroughJointIds: next,
+                        }),
+                      );
+                    }}
+                  />
+                  Ring {j.id}
+                </label>
+              );
+            })}
+        </div>
+      )}
+      {isStrut ? (
+        !compact && <p className="hint muted">
+          Solid strut — locks these joints. Muscles and aero
+          attach to hinge bones only.
+        </p>
+      ) : (
+        <>
+          <label className="slider-row">
+            <span>Aero</span>
+            <input
+              type="range"
+              min={0}
+              max={AERO_AREA_SLIDER_MAX}
+              step={0.1}
+              value={Math.min(
+                AERO_AREA_SLIDER_MAX,
+                bone.aeroArea ?? 0,
+              )}
+              onChange={(e) =>
+                commitDesign(
+                  updateBone(design, bone.id, {
+                    aeroArea: Number(e.target.value),
+                  }),
+                )
+              }
+            />
+            <span className="val">
+              {(bone.aeroArea ?? 0).toFixed(1)}
+            </span>
+          </label>
+          {structural && hasAero && (
+            <label className="slider-row">
+              <span>Part</span>
+              <select
+                value={bone.aeroType ?? "glider"}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  commitDesign(
+                    updateBone(design, bone.id, {
+                      aeroType:
+                        v === "wing" ||
+                        v === "glider" ||
+                        v === "parachute"
+                          ? v
+                          : undefined,
+                    }),
+                  );
+                }}
+              >
+                {AERO_TYPES.map((t) => (
+                  <option key={t} value={t}>
+                    {aeroTypeLabel(t)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {!compact && !wingPairOk(design) && (
+            <p className="hint muted">
+              Wings should be in pairs (even count).
+            </p>
+          )}
+          {!compact && <p className="hint muted">
+            {structural
+              ? "Wing: flap lift · Glider: pitch sail · Parachute: inflation drag. Higher area helps heavy bodies take off (see Capabilities → Flight readiness)."
+              : "Area scale for aero-like lift/drag."}
+          </p>}
+        </>
+      )}
+    </>
+  );
+}
+
+export function BuildContextControls(props: CreatureBuilderInspectProps) {
+  const { design, selection, tool, editPhysics } = props;
+  const jointId = (tool === "joint" || tool === "select") &&
+    selection?.kind === "joints" && selection.ids.length === 1 ? selection.ids[0] : undefined;
+  const boneId = tool === "select" && selection?.kind === "bone" ? selection.id : undefined;
+  const joint = design.joints.find((item) => item.id === jointId);
+  const bone = design.bones.find((item) => item.id === boneId);
+  const showBoneTool = tool === "bone" &&
+    (isFeatureEnabled("rigidStruts") || isFeatureEnabled("guideRingBones"));
+  if (!showBoneTool && !joint && !bone) return null;
+
+  return (
+    <fieldset className="studio-fieldset build-context-controls" disabled={editPhysics} aria-label="Build controls">
+      {showBoneTool && (
+        <div className="build-context-group" role="group" aria-label="Bone tool">
+          <span className="build-control-label">Bone tool</span>
+          <BoneToolOptions {...props} />
+        </div>
+      )}
+      {joint && (
+        <div className="build-context-group" role="group" aria-label={`Joint ${joint.id}`}>
+          <span className="build-control-label">Joint {joint.id}</span>
+          <JointControls {...props} joint={joint} compact />
+        </div>
+      )}
+      {bone && (
+        <div className="build-context-group" role="group" aria-label={`Bone ${bone.id}`}>
+          <span className="build-control-label">
+            {isFeatureEnabled("rigidStruts") && bone.rigid ? "Strut" : "Bone"} {bone.id}
+          </span>
+          <BoneControls {...props} bone={bone} compact />
+        </div>
+      )}
+    </fieldset>
+  );
+}
+
 /** Build-dock selection inspectors (joint / bone / cloth / part / muscle). */
-export function CreatureBuilderInspector(props: CreatureBuilderInspectProps) {
+export function CreatureBuilderInspector({
+  controlsInHeader,
+  ...props
+}: CreatureBuilderInspectProps & { controlsInHeader?: boolean }) {
   const closeSheet = useCloseStudioSheet();
   const {
     selection,
@@ -509,7 +1038,6 @@ export function CreatureBuilderInspector(props: CreatureBuilderInspectProps) {
     clothDraftFineness,
     clothDraftWeight,
     clothDraftStiffness,
-    skill,
   } = useInspect(props);
   return (
     <>
@@ -627,317 +1155,10 @@ export function CreatureBuilderInspector(props: CreatureBuilderInspectProps) {
                     (j) => j.id === selection.ids[0],
                   );
                   if (!joint) return null;
-                  const halvesHaveMuscle = design.bones.some(
-                    (b) =>
-                      (b.startJointId === joint.id ||
-                        b.endJointId === joint.id) &&
-                      boneHasMuscle(design, b.id),
-                  );
                   return (
                     <div className="inspector">
                       <h3 className="subhead">Joint {joint.id}</h3>
-                      {isFeatureEnabled("editorMultiSelectTransforms") && (
-                        <div className="button-row wrap">
-                          <button
-                            type="button"
-                            disabled={editPhysics}
-                            onClick={() => {
-                              const result = duplicateSelection(design, [
-                                joint.id,
-                              ]);
-                              commitDesign(result.design);
-                              setSelection(
-                                jointsSelection(result.newJointIds),
-                              );
-                            }}
-                            title="Ctrl+D"
-                          >
-                            Copy
-                          </button>
-                          <button
-                            type="button"
-                            disabled={editPhysics}
-                            onClick={() => {
-                              const result = mirrorDuplicateSelection(
-                                design,
-                                [joint.id],
-                              );
-                              commitDesign(result.design);
-                              setSelection(
-                                jointsSelection(result.newJointIds),
-                              );
-                            }}
-                            title="Ctrl+M"
-                          >
-                            Mirror
-                          </button>
-                        </div>
-                      )}
-                      <label className="toggle-row">
-                        <input
-                          type="checkbox"
-                          checked={!!joint.isFoot}
-                          onChange={() =>
-                            commitDesign(
-                              updateJoint(design, joint.id, {
-                                isFoot: !joint.isFoot,
-                              }),
-                            )
-                          }
-                        />
-                        Mark as foot
-                      </label>
-                      {isFeatureEnabled("guideRingBones") && (
-                        <>
-                          <label
-                            className="toggle-row"
-                            title="Guide ring: linear bearing that through-bones can slide through."
-                          >
-                            <input
-                              type="checkbox"
-                              checked={!!joint.isGuideRing}
-                              onChange={() =>
-                                commitDesign(
-                                  updateJoint(design, joint.id, {
-                                    isGuideRing: !joint.isGuideRing,
-                                    guideRingMode: joint.isGuideRing
-                                      ? undefined
-                                      : joint.guideRingMode,
-                                  }),
-                                )
-                              }
-                            />
-                            Guide ring
-                          </label>
-                          {!!joint.isGuideRing && (
-                            <label
-                              className="toggle-row"
-                              title={
-                                halvesHaveMuscle
-                                  ? "Remove muscles from guide halves before locking fixed."
-                                  : "Fixed: halves are rigid struts. Hinge: halves can fold."
-                              }
-                            >
-                              <input
-                                type="checkbox"
-                                checked={joint.guideRingMode === "fixed"}
-                                disabled={editPhysics || halvesHaveMuscle}
-                                onChange={(e) =>
-                                  commitDesign(
-                                    updateJoint(design, joint.id, {
-                                      guideRingMode: e.target.checked
-                                        ? "fixed"
-                                        : "hinge",
-                                    }),
-                                  )
-                                }
-                              />
-                              Fixed (no fold)
-                            </label>
-                          )}
-                        </>
-                      )}
-                      <label className="toggle-row">
-                        <input
-                          type="checkbox"
-                          checked={!!joint.isHead}
-                          onChange={() =>
-                            commitDesign(
-                              updateJoint(design, joint.id, {
-                                isHead: !joint.isHead,
-                              }),
-                            )
-                          }
-                        />
-                        Mark as head
-                      </label>
-                      {isFeatureEnabled("boxingMode") && (
-                        <>
-                          <label className="toggle-row">
-                            <input
-                              type="checkbox"
-                              checked={!!joint.isGlove}
-                              onChange={() =>
-                                commitDesign(
-                                  updateJoint(design, joint.id, {
-                                    isGlove: !joint.isGlove,
-                                  }),
-                                )
-                              }
-                            />
-                            Boxing glove
-                          </label>
-                          <label className="toggle-row">
-                            <input
-                              type="checkbox"
-                              checked={!!joint.isHitTarget}
-                              onChange={() =>
-                                commitDesign(
-                                  updateJoint(design, joint.id, {
-                                    isHitTarget: !joint.isHitTarget,
-                                    hitValue: joint.isHitTarget
-                                      ? undefined
-                                      : (joint.hitValue ?? 1),
-                                  }),
-                                )
-                              }
-                            />
-                            Boxing hit target
-                          </label>
-                          {!!joint.isHitTarget && (
-                            <label className="slider-row">
-                              <span>Target points</span>
-                              <input
-                                type="range"
-                                min={1}
-                                max={5}
-                                step={1}
-                                value={joint.hitValue ?? 1}
-                                onChange={(e) =>
-                                  commitDesign(
-                                    updateJoint(design, joint.id, {
-                                      hitValue: Number(e.target.value),
-                                    }),
-                                  )
-                                }
-                              />
-                              <span className="val">{joint.hitValue ?? 1}</span>
-                            </label>
-                          )}
-                        </>
-                      )}
-                      {isFeatureEnabled("joustingMode") && skill === "jousting" && (
-                        <>
-                          <label className="toggle-row">
-                            <input
-                              type="checkbox"
-                              checked={!!joint.isLance}
-                              onChange={() =>
-                                commitDesign(
-                                  updateJoint(design, joint.id, {
-                                    isLance: !joint.isLance,
-                                  }),
-                                )
-                              }
-                            />
-                            Jousting lance
-                          </label>
-                          <label className="toggle-row">
-                            <input
-                              type="checkbox"
-                              checked={!!joint.isHitTarget}
-                              onChange={() =>
-                                commitDesign(
-                                  updateJoint(design, joint.id, {
-                                    isHitTarget: !joint.isHitTarget,
-                                    hitValue: joint.isHitTarget
-                                      ? undefined
-                                      : (joint.hitValue ?? 1),
-                                  }),
-                                )
-                              }
-                            />
-                            Rider / hit target
-                          </label>
-                          <p className="hint muted">
-                            The rider must be a Head that is also a Hit Target,
-                            and the highest joint on the creature.
-                          </p>
-                        </>
-                      )}
-                      {isFeatureEnabled("googlyEyes") && (
-                        <label className="toggle-row">
-                          <input
-                            type="checkbox"
-                            checked={jointHasGooglyEyes(
-                              design.appearance,
-                              joint.id,
-                            )}
-                            onChange={(e) => {
-                              const base =
-                                design.appearance ?? emptyAppearance();
-                              commitDesign({
-                                ...design,
-                                appearance: setJointGooglyEyes(
-                                  base,
-                                  joint.id,
-                                  e.target.checked,
-                                ),
-                              });
-                            }}
-                          />
-                          Googly eyes
-                        </label>
-                      )}
-                      <label className="toggle-row">
-                        <input
-                          type="checkbox"
-                          checked={!!joint.isWheel}
-                          onChange={() =>
-                            commitDesign(
-                              updateJoint(design, joint.id, {
-                                isWheel: !joint.isWheel,
-                                wheelDrive: joint.isWheel
-                                  ? undefined
-                                  : 'motor',
-                                motorStrength: joint.isWheel
-                                  ? undefined
-                                  : (joint.motorStrength ?? 36),
-                              }),
-                            )
-                          }
-                        />
-                        Wheel
-                      </label>
-                      {joint.isWheel && isFeatureEnabled('freeWheels') && (
-                        <label className="slider-row">
-                          <span>Drive</span>
-                          <select
-                            value={
-                              joint.wheelDrive === 'free' ? 'free' : 'motor'
-                            }
-                            onChange={(e) => {
-                              const mode = e.target.value as 'motor' | 'free';
-                              commitDesign(
-                                updateJoint(design, joint.id, {
-                                  wheelDrive: mode,
-                                  motorStrength:
-                                    mode === 'free'
-                                      ? undefined
-                                      : (joint.motorStrength ?? 36),
-                                }),
-                              );
-                            }}
-                            title="Motor wheels get brain torque. Free wheels roll from body motion and friction only."
-                          >
-                            <option value="motor">Motor</option>
-                            <option value="free">Free (friction)</option>
-                          </select>
-                        </label>
-                      )}
-                      {joint.isWheel &&
-                        joint.wheelDrive !== 'free' && (
-                        <label className="slider-row">
-                          <span>Torque</span>
-                          <input
-                            type="range"
-                            min={MOTOR_TORQUE_MIN}
-                            max={MOTOR_TORQUE_MAX}
-                            step={1}
-                            value={joint.motorStrength ?? 36}
-                            onChange={(e) =>
-                              commitDesign(
-                                updateJoint(design, joint.id, {
-                                  motorStrength: Number(e.target.value),
-                                }),
-                              )
-                            }
-                          />
-                          <span className="val">
-                            {joint.motorStrength ?? 36}
-                          </span>
-                        </label>
-                      )}
+                      {!controlsInHeader && <JointControls {...props} joint={joint} />}
                       {isFeatureEnabled("spriteBodyParts") &&
                         (() => {
                           const jointParts =
@@ -982,11 +1203,7 @@ export function CreatureBuilderInspector(props: CreatureBuilderInspectProps) {
                 (() => {
                   const bone = design.bones.find((b) => b.id === selection.id);
                   if (!bone) return null;
-                  const structural = isFeatureEnabled("structuralAeroParts");
-                  const isStrut =
-                    isFeatureEnabled("rigidStruts") && bone.rigid === true;
-                  const hasMuscle = boneHasMuscle(design, bone.id);
-                  const hasAero = (bone.aeroArea ?? 0) > 0;
+                  const isStrut = isFeatureEnabled("rigidStruts") && bone.rigid === true;
                   const boneParts =
                     design.appearance?.bodyParts.filter(
                       (p) => p.boneId === bone.id,
@@ -996,139 +1213,9 @@ export function CreatureBuilderInspector(props: CreatureBuilderInspectProps) {
                       <h3 className="subhead">
                         {isStrut ? "Strut" : "Bone"} {bone.id}
                       </h3>
-                      {isFeatureEnabled("rigidStruts") && (
-                        <label
-                          className="toggle-row"
-                          title={
-                            hasMuscle
-                              ? "Remove muscles from this bone before making it a solid strut."
-                              : "Solid strut locks the two joints; no bend, muscles, or aero."
-                          }
-                        >
-                          <input
-                            type="checkbox"
-                            checked={isStrut}
-                            disabled={editPhysics || (hasMuscle && !isStrut)}
-                            onChange={(e) => {
-                              if (e.target.checked && hasMuscle) return;
-                              commitDesign(
-                                updateBone(design, bone.id, {
-                                  rigid: e.target.checked,
-                                }),
-                              );
-                            }}
-                          />
-                          Solid strut
-                        </label>
-                      )}
-                      {isFeatureEnabled("guideRingBones") && !isStrut && (
-                        <div className="inspector-block">
-                          <h4 className="subhead">Slide through rings</h4>
-                          <p className="hint muted">
-                            One bone can pass through multiple colinear guide
-                            rings (axle through bearings).
-                          </p>
-                          {design.joints
-                            .filter((j) => j.isGuideRing)
-                            .filter(
-                              (j) =>
-                                j.id !== bone.startJointId &&
-                                j.id !== bone.endJointId,
-                            )
-                            .map((j) => {
-                              const rings = slidingGuideRingIds(bone);
-                              const on = rings.includes(j.id);
-                              return (
-                                <label key={j.id} className="toggle-row">
-                                  <input
-                                    type="checkbox"
-                                    checked={on}
-                                    disabled={editPhysics}
-                                    onChange={() => {
-                                      const next = on
-                                        ? rings.filter((id) => id !== j.id)
-                                        : [...rings, j.id];
-                                      commitDesign(
-                                        updateBone(design, bone.id, {
-                                          slidesThroughJointIds: next,
-                                        }),
-                                      );
-                                    }}
-                                  />
-                                  Ring {j.id}
-                                </label>
-                              );
-                            })}
-                        </div>
-                      )}
-                      {isStrut ? (
-                        <p className="hint muted">
-                          Solid strut — locks these joints. Muscles and aero
-                          attach to hinge bones only.
-                        </p>
-                      ) : (
-                        <>
-                          <label className="slider-row">
-                            <span>Aero</span>
-                            <input
-                              type="range"
-                              min={0}
-                              max={AERO_AREA_SLIDER_MAX}
-                              step={0.1}
-                              value={Math.min(
-                                AERO_AREA_SLIDER_MAX,
-                                bone.aeroArea ?? 0,
-                              )}
-                              onChange={(e) =>
-                                commitDesign(
-                                  updateBone(design, bone.id, {
-                                    aeroArea: Number(e.target.value),
-                                  }),
-                                )
-                              }
-                            />
-                            <span className="val">
-                              {(bone.aeroArea ?? 0).toFixed(1)}
-                            </span>
-                          </label>
-                          {structural && hasAero && (
-                            <label className="slider-row">
-                              <span>Part</span>
-                              <select
-                                value={bone.aeroType ?? "glider"}
-                                onChange={(e) => {
-                                  const v = e.target.value;
-                                  commitDesign(
-                                    updateBone(design, bone.id, {
-                                      aeroType:
-                                        v === "wing" ||
-                                        v === "glider" ||
-                                        v === "parachute"
-                                          ? v
-                                          : undefined,
-                                    }),
-                                  );
-                                }}
-                              >
-                                {AERO_TYPES.map((t) => (
-                                  <option key={t} value={t}>
-                                    {aeroTypeLabel(t)}
-                                  </option>
-                                ))}
-                              </select>
-                            </label>
-                          )}
-                          {!wingPairOk(design) && (
-                            <p className="hint muted">
-                              Wings should be in pairs (even count).
-                            </p>
-                          )}
-                          <p className="hint muted">
-                            {structural
-                              ? "Wing: flap lift · Glider: pitch sail · Parachute: inflation drag. Higher area helps heavy bodies take off (see Capabilities → Flight readiness)."
-                              : "Area scale for aero-like lift/drag."}
-                          </p>
-                        </>
+                      {!controlsInHeader && <BoneControls {...props} bone={bone} />}
+                      {controlsInHeader && !isStrut && !wingPairOk(design) && (
+                        <p className="hint muted">Wings should be in pairs (even count).</p>
                       )}
                       {isFeatureEnabled("spriteBodyParts") && (
                         <>

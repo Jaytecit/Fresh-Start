@@ -190,6 +190,7 @@ export function EditorCanvas({
   useEffect(() => repaint.current(), [design, tool, selection, snapEnabled, clothDraftJointIds, viewportInsetBottom]);
   const localCamRef = useRef<Camera>(createCamera());
   const camRef = cameraRef ?? localCamRef;
+  const viewportBounds = useRef<DOMRect | null>(null);
   const linkDragRef = useRef<DragLink | null>(null);
   const jointDragRef = useRef<JointDrag | null>(null);
   const partDragRef = useRef<PartDrag | null>(null);
@@ -230,6 +231,17 @@ export function EditorCanvas({
 
   const multiSelectOn = () => isFeatureEnabled('editorMultiSelectTransforms');
 
+  const readViewportBounds = (canvas: HTMLCanvasElement) => {
+    const rect = canvas.getBoundingClientRect();
+    const previous = viewportBounds.current;
+    viewportBounds.current = rect;
+    if (previous && rect.left === previous.left && rect.width === previous.width && rect.bottom === previous.bottom) {
+      // Keep parts under the pointer when the contextual controls above the editor change height.
+      camRef.current.y -= (rect.top - previous.top) / (2 * camRef.current.zoom);
+    }
+    return rect;
+  };
+
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -239,7 +251,7 @@ export function EditorCanvas({
     let bufW = 0;
     let bufH = 0;
     const paint = () => {
-      const rect = canvas.getBoundingClientRect();
+      const rect = readViewportBounds(canvas);
       const dpr = window.devicePixelRatio || 1;
       const w = rect.width;
       const h = rect.height;
@@ -355,7 +367,7 @@ export function EditorCanvas({
 
   const clientToLocal = (e: EditPointer) => {
     const canvas = canvasRef.current!;
-    const rect = canvas.getBoundingClientRect();
+    const rect = readViewportBounds(canvas);
     return { x: e.clientX - rect.left, y: e.clientY - rect.top, w: rect.width, h: rect.height };
   };
 

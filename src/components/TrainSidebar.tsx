@@ -816,7 +816,7 @@ export function TrainSidebar(p: TrainSidebarProps) {
                   onToggle={() => setControlsOpen((v) => !v)}
                 >
                   <p className="hint muted">
-                    Watch / train speed live in the bottom dock.
+                    Use Watch speed for replay and Train speed during training.
                   </p>
                 </CollapsiblePanel>
               )}

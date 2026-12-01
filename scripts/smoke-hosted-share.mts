@@ -54,8 +54,8 @@ try {
     await button(creator, 'Inspector').click();
     const seed = await modelDownload(creator, () => button(creator, 'Export trained').click());
     await button(creator, 'Quick look').click();
-    await button(creator, 'Max').click();
     await button(creator, 'Close').click();
+    await creator.getByRole('combobox', { name: 'Train speed', exact: true }).selectOption('0');
     await button(creator, 'Evolve fresh').click();
     const running = creator.locator('button[aria-label="Stop"]');
     await running.waitFor();

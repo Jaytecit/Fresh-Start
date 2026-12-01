@@ -14,6 +14,49 @@
 .studio-context { border-bottom: 1px solid var(--panel-border); }
 .studio-context > p { margin: 0; min-width: 0; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .88rem; }
 .studio-context > button, .studio-inspect { flex: 0 0 auto; }
+.studio-context:has(> :is(.train-controls, .build-context-controls)) {
+  display: grid;
+  grid-template-columns: minmax(0, clamp(8rem, 10.5vw, 14rem)) minmax(0, 1fr) auto;
+  gap: .45rem .8rem;
+}
+.studio-context:has(> :is(.train-controls, .build-context-controls)) > p {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.train-controls, .train-drive-controls, .train-speed-controls,
+.studio-fieldset.build-context-controls, .build-context-group, .build-ring-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  min-width: 0;
+  gap: .3rem .6rem;
+}
+.train-drive-controls { gap: .25rem .4rem; }
+.train-controls { column-gap: .45rem; }
+.train-controls .train-speed-row { margin: 0; }
+.train-controls .button-row, .build-context-controls .button-row { align-items: center; gap: .25rem; }
+.train-controls button, .build-context-controls button { white-space: nowrap; font-size: .8rem; padding-inline: .4rem; }
+.train-speed-row select, .build-context-controls select {
+  font: inherit;
+  font-size: .8rem;
+  color: var(--text);
+  background: var(--btn);
+  border: 1px solid var(--panel-border);
+  border-radius: 6px;
+  padding: .35rem .2rem;
+}
+.build-context-controls .build-context-group + .build-context-group { padding-inline-start: .45rem; }
+.build-control-label { font-size: .75rem; color: var(--muted); }
+.build-context-controls .toggle-row { margin: 0; gap: .25rem; font-size: .8rem; }
+.build-context-controls .toggle-row input { margin-inline: 0; }
+.build-context-controls .slider-row {
+  display: flex;
+  gap: .3rem;
+  white-space: nowrap;
+}
+.build-context-controls .slider-row input[type='range'] { width: 5rem; }
+.build-context-controls .slider-row select { max-width: 9rem; }
+.build-context-controls .hint { margin: 0; font-size: .75rem; }
 .studio-transport { border-top: 1px solid var(--panel-border); padding-bottom: max(.5rem, env(safe-area-inset-bottom)); }
 .studio-transport > .dock-summary { display: flex; align-items: center; flex-wrap: wrap; gap: .4rem; min-width: 0; }
 .studio-transport .dock-summary > .button-row { margin: 0; }
@@ -39,6 +82,11 @@
 .studio-sheet .context-strip-picker .field-row { display: block; }
 .studio-sheet .context-strip-picker .field-row select { width: 100%; }
 .studio-sheet .dock-full, .studio-sheet .creature-dock-grid, .studio-sheet .course-dock-grid, .studio-sheet .train-dock-grid { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; max-height: none; }
+.studio-sheet .train-dock-grid {
+  grid-template-areas: "drive" "actions" "watch" "progress" "setup";
+  row-gap: 0;
+}
+.studio-sheet .train-dock-grid > * + * { margin-top: .75rem; }
 .studio-sheet .panel-stack { margin-top: 1rem; }
 .studio-sheet .topbar-actions, .studio-destinations { display: flex; flex-wrap: wrap; gap: .5rem; }
 .studio-destinations { margin-bottom: 1.25rem; }
@@ -60,6 +108,11 @@
 .studio-drag-line { position:absolute; pointer-events:none; height:0; border-top:2px dashed var(--accent); transform-origin:left center; }
 .studio-sr { position:absolute; width:1px; height:1px; clip-path:inset(50%); overflow:hidden; white-space:nowrap; }
 .viewport-canvas:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
+@media (max-width: 1000px) {
+  .studio-context:has(> :is(.train-controls, .build-context-controls)) { grid-template-columns: minmax(0, 1fr) auto; }
+  .studio-context:has(> :is(.train-controls, .build-context-controls)) > button { grid-column: 2; grid-row: 1; }
+  .train-controls, .build-context-controls { grid-column: 1 / -1; }
+}
 @media (max-width: 880px) {
   .app > .topbar { flex-flow: row nowrap; justify-content: space-between; padding: .4rem .65rem; gap: .4rem; }
   .app > .topbar .brand h1 { font-size: clamp(.92rem, 3.9vw, 1.5rem); line-height: 1.04; }
@@ -69,7 +122,8 @@
   .studio-navigation .topbar-tabs button, .studio-navigation .nav-more { display: inline-flex; align-items: center; justify-content: center; padding: .3rem .44rem; min-height: 44px; font-size: .78rem; }
   .studio-sheet { inset: auto 0 0; width: 100%; height: auto; max-height: 88dvh; border: 0; border-top: 1px solid var(--panel-border); border-radius: .9rem .9rem 0 0; }
   .studio-sheet-content { padding: .85rem .85rem max(1rem,env(safe-area-inset-bottom)); }
-  .studio-context > button, .studio-transport button, .studio-transport select, .studio-sheet button { min-height: 44px; }
+  .studio-context > button, .train-controls :is(button, select), .build-context-controls :is(button, select, label), .studio-transport button, .studio-transport select, .studio-sheet button { min-height: 44px; }
+  .train-controls button, .build-context-controls button { min-width: 44px; font-size: .8rem; padding-inline: .4rem; }
   .studio-transport { flex-wrap: wrap; justify-content: flex-start; gap: .28rem .4rem; }
   .studio-transport > .dock-summary { flex: 1 1 auto; gap: .24rem; }
   .studio-transport .button-row { gap: .2rem; }

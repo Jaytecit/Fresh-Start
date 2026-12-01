@@ -38,6 +38,7 @@ interface Props {
   /** Full-width band above sidebar + viewport (Skill / Goal / Environment). */
   contextStrip?: ReactNode | null;
   contextSummary?: string;
+  contextControls?: ReactNode;
   notice?: string | null;
   noticeAction?: ReactNode;
   dismissNotice?: () => void;
@@ -142,6 +143,7 @@ export function SandboxShell({
   viewport,
   contextStrip,
   contextSummary,
+  contextControls,
   notice,
   noticeAction,
   dismissNotice,
@@ -170,6 +172,7 @@ export function SandboxShell({
     >
       {showStrip && <div className="studio-context">
         <p title={contextSummary}>{contextSummary}</p>
+        {contextControls}
         <button type="button" aria-haspopup="dialog" onClick={() => setSheet('setup')}>Change setup</button>
         <StudioSheet title="Workspace setup" open={sheet === 'setup'} onClose={() => setSheet(null)}>
           {feedback}

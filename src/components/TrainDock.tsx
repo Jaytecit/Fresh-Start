@@ -67,6 +67,7 @@ function manualChannelLabel(
 
 export interface TrainDockProps {
   collapsed?: boolean;
+  controlsInHeader?: boolean;
   evolveProgress: EvolutionProgress;
   h2hRunning: boolean;
   h2hProgress: { episodeT: number; episodeDuration: number } | null;
@@ -140,20 +141,7 @@ export interface TrainDockProps {
   savedModels: SavedModel[];
 }
 
-function EvolveButtons({
-  evolveProgress,
-  h2hRunning,
-  design,
-  bestGenome,
-  gaKnobs,
-  startEvolve,
-  stopEvolve,
-  playBest,
-  compareWinner,
-  continueFromBest,
-  onFocusPrev,
-  onFocusNext,
-}: Pick<
+type RunControlsProps = Pick<
   TrainDockProps,
   | "evolveProgress"
   | "h2hRunning"
@@ -167,75 +155,154 @@ function EvolveButtons({
   | "continueFromBest"
   | "onFocusPrev"
   | "onFocusNext"
->) {
+>;
+
+type DriveControlsProps = Pick<
+  TrainDockProps,
+  "driveMode" | "onDriveModeChange" | "onResetPose" | "evolveProgress" | "h2hRunning" | "bestGenome"
+>;
+
+type SpeedControlsProps = Pick<
+  TrainDockProps,
+  "observeSpeed" | "setObserveSpeed" | "trainSpeed" | "setTrainSpeed" | "evolveProgress"
+>;
+
+export type TrainControlsProps = RunControlsProps & DriveControlsProps & SpeedControlsProps;
+
+function TrainRunControls({
+  evolveProgress,
+  h2hRunning,
+  design,
+  bestGenome,
+  gaKnobs,
+  startEvolve,
+  stopEvolve,
+  playBest,
+  compareWinner,
+  continueFromBest,
+  onFocusPrev,
+  onFocusNext,
+}: RunControlsProps) {
+  const running = evolveProgress.running;
+  const fromSaved = isFeatureEnabled("trainStartFrom") && gaKnobs.startFrom === "saved";
+  const action = running ? "Stop" : fromSaved ? "Evolve from saved" : "Evolve fresh";
+  const hasWinner = !!bestGenome && !h2hRunning;
+  return (
+    <div className="button-row train-run-controls" role="group" aria-label="Training run">
+      <button
+        type="button"
+        className="studio-primary"
+        aria-label={action}
+        disabled={!running && (h2hRunning || !designHasActuators(design, isFeatureEnabled("motorWheels")))}
+        onClick={() => running ? stopEvolve() : startEvolve()}
+      >
+        <span className="studio-long-label">{action}</span>
+        <span className="studio-short-label">{running ? "Stop" : fromSaved ? "Evolve saved" : "Evolve"}</span>
+      </button>
+      {running ? (
+        <>
+          <button type="button" onClick={onFocusPrev}>← Prev creature</button>
+          <button type="button" onClick={onFocusNext}>Next creature →</button>
+          <span className="dock-summary-stats">Gen {evolveProgress.generation}</span>
+        </>
+      ) : (
+        <>
+          <HelpTip tip="Watch the current best brain alone.">
+            <button type="button" disabled={!hasWinner} onClick={playBest}>Play best</button>
+          </HelpTip>
+          {compareWinner && (
+            <button type="button" disabled={!hasWinner} onClick={compareWinner}>Compare</button>
+          )}
+          <HelpTip tip="Improve this run’s best brain.">
+            <button type="button" disabled={!hasWinner} onClick={continueFromBest}>Keep training</button>
+          </HelpTip>
+        </>
+      )}
+    </div>
+  );
+}
+
+const DRIVE_MODES: [DriveMode, string][] = [
+  ["idle", "Idle"],
+  ["manual", "Manual"],
+  ["sine", "Oscillate"],
+  ["brain", "Brain"],
+];
+
+function TrainDriveControls({
+  driveMode,
+  onDriveModeChange,
+  onResetPose,
+  evolveProgress,
+  h2hRunning,
+  bestGenome,
+}: DriveControlsProps) {
+  return (
+    <div className="button-row train-drive-buttons" role="group" aria-label="Drive">
+      {DRIVE_MODES.map(([id, label]) => (
+        <button
+          key={id}
+          type="button"
+          className={driveMode === id ? "active" : ""}
+          aria-pressed={driveMode === id}
+          disabled={evolveProgress.running || h2hRunning || (id === "brain" && !bestGenome)}
+          onClick={() => onDriveModeChange(id)}
+        >
+          {label}
+        </button>
+      ))}
+      <button type="button" disabled={evolveProgress.running} onClick={onResetPose}>
+        Reset pose
+      </button>
+    </div>
+  );
+}
+
+function TrainSpeedControls({
+  observeSpeed,
+  setObserveSpeed,
+  trainSpeed,
+  setTrainSpeed,
+  evolveProgress,
+}: SpeedControlsProps) {
   return (
     <>
-            <div className="button-row">
-              <HelpTip tip="Start a new search with random brains. Training setup → Start from can copy a saved brain instead.">
-                <button
-                  type="button"
-                  disabled={
-                    evolveProgress.running ||
-                    h2hRunning ||
-                    !designHasActuators(
-                      design,
-                      isFeatureEnabled("motorWheels"),
-                    )
-                  }
-                  onClick={() => startEvolve()}
-                >
-                  {isFeatureEnabled("trainStartFrom") &&
-                  gaKnobs.startFrom === "saved"
-                    ? "Evolve from saved"
-                    : "Evolve fresh"}
-                </button>
-              </HelpTip>
-              <button
-                type="button"
-                disabled={!evolveProgress.running}
-                onClick={stopEvolve}
-              >
-                Stop
-              </button>
-              <HelpTip tip="Watch the current best brain alone, without the ghost pack.">
-                <button
-                  type="button"
-                  disabled={!bestGenome || evolveProgress.running || h2hRunning}
-                  onClick={playBest}
-                >
-                  Play best
-                </button>
-              </HelpTip>
-              {compareWinner && <button type="button" disabled={!bestGenome || evolveProgress.running || h2hRunning}
-                onClick={compareWinner}>Compare</button>}
-              <HelpTip tip="Improve this run’s best brain instead of starting random.">
-                <button
-                  type="button"
-                  disabled={!bestGenome || evolveProgress.running || h2hRunning}
-                  onClick={continueFromBest}
-                >
-                  Keep training
-                </button>
-              </HelpTip>
-            </div>
-            {evolveProgress.running && (
-              <div className="button-row" style={{ marginTop: "0.35rem" }}>
-                <button
-                  type="button"
-                  onClick={onFocusPrev}
-                >
-                  ← Prev
-                </button>
-                <button
-                  type="button"
-                  onClick={onFocusNext}
-                >
-                  Next →
-                </button>
-              </div>
-            )}
-
+      <label className="train-speed-row">
+        <span className="train-control-label">
+          Watch speed
+          {evolveProgress.running && <small>After stop</small>}
+        </span>
+        <select aria-label="Watch speed" value={observeSpeed} onChange={(e) => setObserveSpeed(Number(e.target.value))}>
+          {OBSERVE_SPEEDS.map((speed) => <option key={speed} value={speed}>{speed}×</option>)}
+        </select>
+      </label>
+      <label className="train-speed-row">
+        <span className="train-control-label">
+          Train speed
+          {evolveProgress.running && <small>Active</small>}
+        </span>
+        <select aria-label="Train speed" value={trainSpeed} onChange={(e) => setTrainSpeed(Number(e.target.value))}>
+          {TRAIN_SPEEDS.map((speed) => <option key={speed} value={speed}>{speed === 0 ? "Max" : `${speed}×`}</option>)}
+        </select>
+      </label>
     </>
+  );
+}
+
+export function TrainControls(props: TrainControlsProps) {
+  return (
+    <div className="train-controls" role="group" aria-label="Training controls">
+      <TrainRunControls {...props} />
+      <div className="train-drive-controls">
+        <span className="train-control-label">Drive</span>
+        <TrainDriveControls {...props} />
+      </div>
+      {isFeatureEnabled("controlPanel") && (
+        <div className="train-speed-controls">
+          <TrainSpeedControls {...props} />
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -243,15 +310,14 @@ function EvolveButtons({
 export function TrainDock(props: TrainDockProps) {
   const {
     collapsed,
+    controlsInHeader,
     evolveProgress,
     h2hRunning,
     h2hProgress,
     h2hResult,
     driveMode,
-    onDriveModeChange,
     bestGenome,
     design,
-    onResetPose,
     brainHz,
     setBrainHz,
     manualDrives,
@@ -259,10 +325,6 @@ export function TrainDock(props: TrainDockProps) {
     goalId,
     activeEnvPackageId,
     courseBaseForResolve,
-    observeSpeed,
-    setObserveSpeed,
-    trainSpeed,
-    setTrainSpeed,
     episodeSeconds,
     setEpisodeSeconds,
     setGaKnobs,
@@ -289,9 +351,6 @@ export function TrainDock(props: TrainDockProps) {
     startEvolve,
     stopEvolve,
     playBest,
-    continueFromBest,
-    onFocusPrev,
-    onFocusNext,
     saveName,
     setSaveName,
     commitDesign,
@@ -313,46 +372,26 @@ export function TrainDock(props: TrainDockProps) {
     savedModels,
   } = props;
 
-  const driveButtons: [DriveMode, string][] = [
-    ["idle", "Idle"],
-    ["manual", "Manual"],
-    ["sine", "Oscillate"],
-    ["brain", "Brain"],
-  ];
-
-  const evolveButtons = (
-    <EvolveButtons
-      evolveProgress={evolveProgress}
-      h2hRunning={h2hRunning}
-      design={design}
-      bestGenome={bestGenome}
-      gaKnobs={gaKnobs}
-      startEvolve={startEvolve}
-      stopEvolve={stopEvolve}
-      playBest={playBest}
-      compareWinner={props.compareWinner}
-      continueFromBest={continueFromBest}
-      onFocusPrev={onFocusPrev}
-      onFocusNext={onFocusNext}
-    />
-  );
-
   if (collapsed) {
     const trainingAction = evolveProgress.running ? "Stop" : gaKnobs.startFrom === "saved" ? "Evolve from saved" : "Evolve fresh";
     return (
       <div className="dock-summary">
-        <button type="button" className="studio-primary" aria-label={trainingAction}
-          disabled={!evolveProgress.running && (h2hRunning || !designHasActuators(design, isFeatureEnabled("motorWheels")))}
-          onClick={() => evolveProgress.running ? stopEvolve() : startEvolve()}>
-          <span className="studio-long-label">{trainingAction}</span>
-          <span className="studio-short-label">{evolveProgress.running ? "Stop" : gaKnobs.startFrom === "saved" ? "Evolve saved" : "Evolve"}</span>
-        </button>
-        <button type="button" disabled={!bestGenome || evolveProgress.running || h2hRunning} onClick={playBest}>Play best</button>
-        {props.compareWinner && <button type="button" disabled={!bestGenome || evolveProgress.running || h2hRunning}
-          onClick={props.compareWinner}>Compare</button>}
+        {!controlsInHeader && (
+          <>
+            <button type="button" className="studio-primary" aria-label={trainingAction}
+              disabled={!evolveProgress.running && (h2hRunning || !designHasActuators(design, isFeatureEnabled("motorWheels")))}
+              onClick={() => evolveProgress.running ? stopEvolve() : startEvolve()}>
+              <span className="studio-long-label">{trainingAction}</span>
+              <span className="studio-short-label">{evolveProgress.running ? "Stop" : gaKnobs.startFrom === "saved" ? "Evolve saved" : "Evolve"}</span>
+            </button>
+            <button type="button" disabled={!bestGenome || evolveProgress.running || h2hRunning} onClick={playBest}>Play best</button>
+            {props.compareWinner && <button type="button" disabled={!bestGenome || evolveProgress.running || h2hRunning}
+              onClick={props.compareWinner}>Compare</button>}
+          </>
+        )}
         {isFeatureEnabled("savedModels") && <button type="button" disabled={!bestGenome || evolveProgress.running || h2hRunning}
           aria-label="Save trained" onClick={() => persistTrained({ download: false, kind: "trained" })}>Save<span className="studio-long-label"> trained</span></button>}
-        {evolveProgress.running && <span className="dock-summary-stats">Gen {evolveProgress.generation}</span>}
+        {!controlsInHeader && evolveProgress.running && <span className="dock-summary-stats">Gen {evolveProgress.generation}</span>}
       </div>
     );
   }
@@ -379,33 +418,8 @@ export function TrainDock(props: TrainDockProps) {
             )}
             <div className="train-dock-grid">
               <div className="train-dock-drive">
-                <h3 className="subhead">Drive</h3>
-                <div className="button-row wrap">
-                  {driveButtons.map(([id, label]) => (
-                    <button
-                      key={id}
-                      type="button"
-                      className={driveMode === id ? "active" : ""}
-                      disabled={
-                        evolveProgress.running ||
-                        h2hRunning ||
-                        (id === "brain" && !bestGenome)
-                      }
-                      onClick={() => onDriveModeChange(id)}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-                <div className="button-row wrap" style={{ marginTop: "0.25rem" }}>
-                  <button
-                    type="button"
-                    disabled={evolveProgress.running}
-                    onClick={onResetPose}
-                  >
-                    Reset pose
-                  </button>
-                </div>
+                <h3 className="subhead">{controlsInHeader ? "Drive settings" : "Drive"}</h3>
+                {!controlsInHeader && <TrainDriveControls {...props} />}
                 <label
                   className="toggle-row"
                   style={{ marginTop: "0.3rem" }}
@@ -466,76 +480,23 @@ export function TrainDock(props: TrainDockProps) {
                 )}
               </div>
 
-              <div className="train-dock-actions">
-                <h3 className="subhead">
-                  {isFeatureEnabled("trainDockIa")
-                    ? `Train · ${getGoal(goalId).title}`
-                    : `Evolve (${getGoal(goalId).title})`}
-                </h3>
-                {evolveButtons}
-                {isFeatureEnabled("environmentsRepo") &&
-                  isFeatureEnabled("courseCurriculum") &&
-                  hasCourseCurriculum(
-                    activeEnvPackageId,
-                    courseBaseForResolve(),
-                  ) && (
-                    <p className="hint muted" style={{ marginTop: "0.25rem" }}>
-                      This course has train stages (Train panel) and a start-line
-                      race timer. Author stages in the Course dock.
-                    </p>
-                  )}
-              </div>
+              {!controlsInHeader && (
+                <div className="train-dock-actions">
+                  <h3 className="subhead">
+                    {isFeatureEnabled("trainDockIa")
+                      ? `Train · ${getGoal(goalId).title}`
+                      : `Evolve (${getGoal(goalId).title})`}
+                  </h3>
+                  <TrainRunControls {...props} />
+                </div>
+              )}
 
               {isFeatureEnabled("controlPanel") && (
                 <div className="train-dock-watch">
                   <h3 className="subhead">
-                    {isFeatureEnabled("trainDockIa")
-                      ? "Watch & view"
-                      : "Speed"}
+                    {controlsInHeader ? "View options" : "Watch & view"}
                   </h3>
-                  <div className="train-speed-block">
-                    <div className="train-speed-row">
-                      <span className="train-speed-label">
-                        Watch speed
-                        {evolveProgress.running ? " · after stop" : ""}
-                      </span>
-                      <div className="button-row wrap">
-                        {OBSERVE_SPEEDS.map((s) => (
-                          <button
-                            key={s}
-                            type="button"
-                            className={observeSpeed === s ? "active" : ""}
-                            onClick={() => setObserveSpeed(s)}
-                            title={
-                              evolveProgress.running
-                                ? "Used when training stops — train speed stays active now"
-                                : "Watch speed when not evolving"
-                            }
-                          >
-                            {s}×
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                    <div className="train-speed-row">
-                      <span className="train-speed-label">
-                        Train speed
-                        {evolveProgress.running ? " · active" : ""}
-                      </span>
-                      <div className="button-row wrap">
-                        {TRAIN_SPEEDS.map((s) => (
-                          <button
-                            key={s}
-                            type="button"
-                            className={trainSpeed === s ? "active" : ""}
-                            onClick={() => setTrainSpeed(s)}
-                          >
-                            {s === 0 ? "Max" : `${s}×`}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
+                  {!controlsInHeader && <TrainSpeedControls {...props} />}
                   {!isFeatureEnabled("trainRecipes") && (
                     <label
                       className="slider-row train-try-slider"
@@ -754,6 +715,17 @@ export function TrainDock(props: TrainDockProps) {
               </div>
 
               <div className="train-dock-setup">
+                {isFeatureEnabled("environmentsRepo") &&
+                  isFeatureEnabled("courseCurriculum") &&
+                  hasCourseCurriculum(
+                    activeEnvPackageId,
+                    courseBaseForResolve(),
+                  ) && (
+                    <p className="hint muted" style={{ marginTop: "0.25rem" }}>
+                      This course has train stages (Train panel) and a start-line
+                      race timer. Author stages in the Course dock.
+                    </p>
+                  )}
                 <WorkspaceFiles
                   bodyName={saveName}
                   onBodyNameChange={(name) => {

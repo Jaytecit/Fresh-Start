@@ -777,23 +777,26 @@ body,
 
 .train-dock-grid .subhead { margin: 0 0 0.25rem; }
 
-.train-speed-block {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-}
-
 .train-speed-row {
-  display: grid;
-  grid-template-columns: 6.25rem minmax(0, 1fr);
-  gap: 0.3rem;
+  display: flex;
   align-items: center;
+  gap: 0.45rem;
 }
 
-.train-speed-label {
-  font-size: 0.68rem;
+.train-control-label {
+  flex: 0 0 auto;
+  font-size: 0.75rem;
   color: var(--muted);
   line-height: 1.2;
+}
+
+.train-control-label small {
+  display: block;
+  font: inherit;
+}
+
+.train-speed-row + .train-speed-row {
+  margin-top: 0.25rem;
 }
 
 .train-viz-toggles {

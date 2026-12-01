@@ -154,6 +154,7 @@ import { ContextStrip } from "./components/ContextStrip";
 import { CourseSidebar } from "./components/CourseSidebar";
 import { CreatureBuilderPanel } from "./components/CreatureBuilderPanel";
 import {
+  BuildContextControls,
   CreatureBuilderInspector,
   CreatureBuilderOptions,
   CreatureBuilderToolsExtras,
@@ -161,7 +162,7 @@ import {
 } from "./components/CreatureBuilderInspect";
 import { DiscoDock } from "./components/DiscoDock";
 import { DiscoSidebar } from "./components/DiscoSidebar";
-import { TrainDock } from "./components/TrainDock";
+import { TrainControls, TrainDock, type TrainControlsProps } from "./components/TrainDock";
 import { TrainSidebar } from "./components/TrainSidebar";
 import {
   CreaturesPanel,
@@ -5041,14 +5042,16 @@ export default function App({ entry }: { entry?: { room: SandboxTabId; jump?: Tu
           onObserveSpeedChange: setObserveSpeed,
         };
 
+        const showBuildControls = isFeatureEnabled("sandboxMenuShell") &&
+          sandboxTab === "edit" && !immersive;
         const creatureDockToolsExtras = (
-          <CreatureBuilderToolsExtras {...builderInspect} />
+          <CreatureBuilderToolsExtras {...builderInspect} controlsInHeader={showBuildControls} />
         );
         const creatureDockOptions = (
           <CreatureBuilderOptions {...builderInspect} />
         );
         const creatureDockInspector = (
-          <CreatureBuilderInspector {...builderInspect} />
+          <CreatureBuilderInspector {...builderInspect} controlsInHeader={showBuildControls} />
         );
 
         const trainPanel = (
@@ -5141,32 +5144,55 @@ export default function App({ entry }: { entry?: { room: SandboxTabId; jump?: Tu
           />
         ) : null;
 
+        const showTrainControls = isFeatureEnabled("sandboxMenuShell") &&
+          sandboxTab === "train" && mode === "sim" && skill !== "disco" &&
+          !editPhysics && !immersive;
+        const trainControlsProps: TrainControlsProps = {
+          evolveProgress,
+          h2hRunning,
+          driveMode,
+          onDriveModeChange: (id) => {
+            if (id === "brain" && bestGenome) {
+              simulation.setBrain(
+                bestGenome.shape,
+                bestGenome.genome.weights,
+              );
+            }
+            if (driveMode === "disco" || simulation.isMultiDisco) {
+              stopDiscoDrive();
+            }
+            setDriveMode(id);
+            simulation.driveMode = id;
+          },
+          bestGenome,
+          design,
+          onResetPose: () => simulation.reset(),
+          observeSpeed,
+          setObserveSpeed,
+          trainSpeed,
+          setTrainSpeed,
+          startEvolve,
+          stopEvolve,
+          playBest,
+          compareWinner: obsPackFamily(activeTask) === "loco" ? () => {
+            const payload = winnerPayload(bestGenomeRef.current);
+            if (payload?.evaluation) setComparisonPolicy({ ...payload, evaluation: payload.evaluation });
+          } : undefined,
+          continueFromBest,
+          onFocusPrev: () => simulation.focusPrevCreature(),
+          onFocusNext: () => simulation.focusNextCreature(),
+          gaKnobs,
+        };
+
         const trainDock = (
           <TrainDock
+            {...trainControlsProps}
+            controlsInHeader={showTrainControls}
             collapsed={
               isFeatureEnabled("sandboxMenuShell") ? dockCollapsed : false
             }
-            evolveProgress={evolveProgress}
-            h2hRunning={h2hRunning}
             h2hProgress={h2hProgress}
             h2hResult={h2hResult}
-            driveMode={driveMode}
-            onDriveModeChange={(id) => {
-              if (id === "brain" && bestGenome) {
-                simulation.setBrain(
-                  bestGenome.shape,
-                  bestGenome.genome.weights,
-                );
-              }
-              if (driveMode === "disco" || simulation.isMultiDisco) {
-                stopDiscoDrive();
-              }
-              setDriveMode(id);
-              simulation.driveMode = id;
-            }}
-            bestGenome={bestGenome}
-            design={design}
-            onResetPose={() => simulation.reset()}
             brainHz={brainHz}
             setBrainHz={setBrainHz}
             manualDrives={manualDrives}
@@ -5174,10 +5200,6 @@ export default function App({ entry }: { entry?: { room: SandboxTabId; jump?: Tu
             goalId={goalId}
             activeEnvPackageId={activeEnvPackageId}
             courseBaseForResolve={courseBaseForResolve}
-            observeSpeed={observeSpeed}
-            setObserveSpeed={setObserveSpeed}
-            trainSpeed={trainSpeed}
-            setTrainSpeed={setTrainSpeed}
             episodeSeconds={episodeSeconds}
             setEpisodeSeconds={setEpisodeSeconds}
             setGaKnobs={setGaKnobs}
@@ -5210,17 +5232,7 @@ export default function App({ entry }: { entry?: { room: SandboxTabId; jump?: Tu
             setAntiScoot={setAntiScoot}
             trainTelemetryOn={trainTelemetryOn}
             trainTelemetrySession={trainTelemetrySession}
-            startEvolve={startEvolve}
-            stopEvolve={stopEvolve}
-            playBest={playBest}
             savedSeedPreview={savedSeedPreview}
-            compareWinner={obsPackFamily(activeTask) === "loco" ? () => {
-              const payload = winnerPayload(bestGenomeRef.current);
-              if (payload?.evaluation) setComparisonPolicy({ ...payload, evaluation: payload.evaluation });
-            } : undefined}
-            continueFromBest={continueFromBest}
-            onFocusPrev={() => simulation.focusPrevCreature()}
-            onFocusNext={() => simulation.focusNextCreature()}
             saveName={saveName}
             setSaveName={setSaveName}
             commitDesign={commitDesign}
@@ -5238,7 +5250,6 @@ export default function App({ entry }: { entry?: { room: SandboxTabId; jump?: Tu
             setJoustingSparringId={setJoustingSparringId}
             joustingDivisionId={joustingDivisionId}
             setJoustingDivisionId={setJoustingDivisionId}
-            gaKnobs={gaKnobs}
             savedModels={savedModels}
           />
         );
@@ -6028,6 +6039,9 @@ export default function App({ entry }: { entry?: { room: SandboxTabId; jump?: Tu
                 noticeAction={fileRecovery}
                 dismissNotice={() => setFlashNotice(null)}
                 contextSummary={[hasCreature ? design.name : "No body", getGoal(goalId).title, envDesign.name].join(" · ")}
+                contextControls={showTrainControls
+                  ? <TrainControls {...trainControlsProps} />
+                  : showBuildControls ? <BuildContextControls {...builderInspect} /> : null}
                 contextStrip={
                   showFullBleedRoom || immersive ? null : (
                     <>

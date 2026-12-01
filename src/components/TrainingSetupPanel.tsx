@@ -255,7 +255,7 @@ export function TrainingSetupPanel({
                 }
                 title={
                   id === 'fresh'
-                    ? 'Evolve fresh starts random brains. Use Keep training on the dock to improve this run’s best.'
+                    ? 'Evolve fresh starts random brains. Use Keep training to improve this run’s best.'
                     : 'Copy a trained brain from the library, then Evolve from saved'
                 }
                 onClick={() => patch({ startFrom: id as StartFromMode })}
